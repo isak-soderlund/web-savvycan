@@ -159,6 +159,9 @@ peak), `heapSize` (the wasm memory), `storeBytes` and `frames` (the trace's fram
   buddies): Listen Only, Enable Bus, Enable CAN FD in that order; the group is greyed out until the device has answered.
 - After connecting the driver closes the connection window (Escape): while it is open the main window's menus don't
   react.
+- Keys with the accessibility layer on: they go to the element last clicked. After a click by role (a DOM click on the
+  mirror) or a tab switch (the page's elements are hidden), a real mouse click into a text field or a dialog's widget
+  gives the app the keyboard again (`usability.spec` `clickIn`, `tabs.spec`'s key tests).
 - Unplugging with the accessibility layer on hits a Qt 6.12 bug (`setAttribute` of undefined from Qt's
   accessibility code, the window stops drawing); the app's unplug test therefore clicks the canvas at fixed positions
   without the layer (`traffic.spec.mjs`, 1280x800 viewport).
