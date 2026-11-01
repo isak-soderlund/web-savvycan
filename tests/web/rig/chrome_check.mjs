@@ -57,25 +57,19 @@ const waitFrames = async (n, ms = 15000) => {
   return stats();
 };
 
-/** GVRET through the UI as the owner does it (TESTING.md step 2), rc1 already allowed. */
+/** GVRET through the UI as the owner does it (TESTING.md step 2, since 2026-11-01): the bus in the New Connection
+ * dialog (CAN Bus Speed, CAN-FD, its data rate), Create New Connection enables it; rc1 already allowed. */
 async function connect() {
   await app.menu('Connection', 'Open Connection Window');
   await app.click('button', 'Add New Device Connection');
   await app.click('radio', 'Serial Connection (GVRET)');
+  const fdBox = app.role('checkbox', /^CAN-FD$/);
+  await app.pickCombo(fdBox, 'Shift+Tab', 500000);
+  await app.setChecked(fdBox, true);
+  await app.pickCombo(fdBox, 'Tab', 2000000);
   await app.click('button', 'Create New Connection');
   await page.waitForFunction(() => window.webSavvyCAN.stats().connected, null, { timeout: 20000 });
-  const group = app.role('group', 'Bus Details:');
-  await page.waitForFunction(() => true);
-  await page.waitForTimeout(4000);
-  const boxes = group.getByRole('checkbox');
-  const [listen, enable, canFd] = [boxes.nth(0), boxes.nth(1), boxes.nth(2)];
-  await app.pickCombo(listen, 'Shift+Tab', 500000);
-  await app.setChecked(listen, false);
-  await app.setChecked(enable, true);
-  await app.setChecked(canFd, true);
-  await app.pickCombo(canFd, 'Tab', 2000000);
-  await app.click('button', 'Save Bus Settings');
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2500);   // the bus set once rc1 has answered (its CAN FD reply, then a second at most)
   await app.closeConnectionWindow();
 }
 
