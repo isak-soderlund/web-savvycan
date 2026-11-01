@@ -193,15 +193,27 @@ void NewGraphDialog::fitGridToPage()
     const QWidget *top = window()->parentWidget() ? window()->parentWidget()->window() : nullptr;
     const int pageH = top ? top->height() : 800;
     // the rest of the dialog (top row, style row, buttons, title bar, margins) takes ~190 px
-    const int cell = qBound(14, (pageH - 190 - 30) / rows, 24);
+    const int pageW = top ? top->width() : 1280;
+    // by height, and by width: the fields beside the grid keep ~520 px (a 64-byte grid has 32 columns)
+    const int cell = qBound(14, qMin((pageH - 190 - 30) / rows, (pageW - 520) / cols), 24);
     ui->gridData->setMinimumSize(cols * cell + 20, rows * cell + 20);
     ui->gridData->setMaximumHeight(rows * cell + 40);
+    // never larger than the page (a dialog wider than the page moved the whole page aside, its buttons out of reach)
+    setMaximumSize(qMax(300, pageW - 8), qMax(300, pageH - 8));
     // the scroll area as large as its content up to the page (QScrollArea's own size hint stops at ~600 x 400)
     if (scrollArea && scrollArea->widget()) {
-        const int pageW = top ? top->width() : 1280;
         scrollArea->widget()->adjustSize();
         const QSize want = scrollArea->widget()->sizeHint();
         scrollArea->setMinimumSize(qMin(want.width() + 4, pageW - 40), qMin(want.height() + 4, pageH - 130));
+    }
+    if (isVisible()) {   // grown or shrunk while open (a longer frame's grid): its size and place again, on the page
+        adjustSize();
+        if (top) {
+            const QRect f = frameGeometry();
+            const QPoint at(top->x() + qBound(0, f.x() - top->x(), qMax(0, top->width() - f.width())),
+                            top->y() + qBound(0, f.y() - top->y(), qMax(0, top->height() - f.height())));
+            if (at != f.topLeft()) move(pos() + (at - f.topLeft()));
+        }
     }
 }
 #endif
@@ -222,6 +234,12 @@ void NewGraphDialog::showEvent(QShowEvent* event)
     fitGridToPage();
     adjustSize();   // as small as its content: the page's cap (windowtabs) and the scroll area do the rest
     ui->txtName->setFocus(Qt::OtherFocusReason);   // typing goes to Name (not to a button: Space would press it)
+    // centred on the page again (Qt placed it for its size before adjustSize() made it smaller)
+    if (const QWidget *top = parentWidget() ? parentWidget()->window() : nullptr) {
+        const QRect f = frameGeometry();
+        const QPoint at(top->x() + (top->width() - f.width()) / 2, top->y() + qMax(0, (top->height() - f.height()) / 2));
+        move(pos() + (at - f.topLeft()));
+    }
 #endif
     qDebug() << "S" << ui->gridData->geometry();
 }

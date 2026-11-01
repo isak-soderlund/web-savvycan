@@ -240,7 +240,14 @@ public:
         return w;
     }
     // a tab's width with room to spare: its title, between 120 and kTabMax (the main screen's tab: its title)
-    int ownWidth(int index) const { return qBound(pinned ? 72 : 120, QTabBar::tabSizeHint(index).width(), kTabMax); }
+    // (the same with or without its close button: a crowded bar drops the buttons of tabs in the background, and a
+    // width that changed with them made the bar flip between crowded and not, forever)
+    int ownWidth(int index) const
+    {
+        int w = QTabBar::tabSizeHint(index).width();
+        if (!pinned && !tabButton(index, QTabBar::RightSide)) w += 22;   // the close button and its spacing
+        return qBound(pinned ? 72 : 120, w, kTabMax);
+    }
     // the tabs in `room`: of equal width when they don't fit at their own, at least kTabMin (then it scrolls)
     void fit(int room)
     {
@@ -270,9 +277,15 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;   // a middle click closes the tab (as Chrome)
     void mousePressEvent(QMouseEvent *e) override
     {
-        if (e->button() == Qt::MiddleButton && !pinned) { e->accept(); return; }   // QTabBar ignores it: its release would go elsewhere
+        if (e->button() == Qt::MiddleButton && !pinned) {   // a middle click closes the tab (as Chrome); QTabBar ignores it
+            e->accept();
+            const int i = tabAt(e->position().toPoint());
+            if (i >= 0) middlePressed = i;
+            return;
+        }
         QTabBar::mousePressEvent(e);
     }
+    int middlePressed = -1;
     void leaveEvent(QEvent *e) override
     {
         QTabBar::leaveEvent(e);
@@ -364,7 +377,10 @@ void TabStrip::mouseReleaseEvent(QMouseEvent *e)
 {
     if (e->button() == Qt::MiddleButton && !pinned) {
         const int i = tabAt(e->position().toPoint());
-        if (i >= 0) { host->closeTab(i + 1); return; }
+        const int pressed = middlePressed;
+        middlePressed = -1;
+        if (i >= 0 && (i == pressed || pressed < 0)) host->closeTab(i + 1);
+        return;
     }
     QTabBar::mouseReleaseEvent(e);
 }
@@ -830,10 +846,9 @@ void Host::fitModal(QWidget *d)
         d->setMaximumSize(QSize(qMax(200, page.width() - 8), qMax(200, page.height() - 8)));
         d->resize(qMin(s.width(), d->maximumWidth()), qMin(s.height(), d->maximumHeight()));
     }
-    // frame included (the title bar); centred on the page (after a dialog shrinks itself to its content in its
-    // showEvent it was left where its old, taller size had put it)
+    // frame included (the title bar): moved only as far as needed to be on the page
     QRect f = d->frameGeometry();
-    QPoint at((page.width() - f.width()) / 2, qMax(0, (page.height() - f.height()) / 2));
+    QPoint at = f.topLeft();
     at.setX(qBound(0, at.x(), qMax(0, page.width() - f.width())));
     at.setY(qBound(0, at.y(), qMax(0, page.height() - f.height())));
     if (at != f.topLeft()) d->move(d->pos() + (at - f.topLeft()));
@@ -893,7 +908,11 @@ void Host::layoutBar()
     const int barWidth = qMax(0, qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), qMax(room, narrow ? kTabMin : 0)));
     // a phone: no room after the menus even for one tab: the tab in front covers the menus' right end (it stays in
     // the page; the menus it covers are reachable again from the Frames tab)
-    if (narrow && left + barWidth + kListButton > menu->width()) left = qMax(4, menu->width() - barWidth - kListButton - 4);
+    const int listW = bar->count() > 0 ? kListButton : 0;
+    if (left + pinWidth + barWidth + listW > menu->width())
+        left = qMax(4, menu->width() - pinWidth - barWidth - listW - 4);
+    pin->setGeometry(left, kTabTop, pinWidth, kRowHeight - kTabTop);
+    pin->raise();
     bar->setGeometry(left + pinWidth, kTabTop, barWidth, kRowHeight - kTabTop);
     bar->raise();
     listButton->raise();

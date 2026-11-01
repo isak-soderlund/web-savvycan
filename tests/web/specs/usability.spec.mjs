@@ -267,9 +267,21 @@ for (const size of SIZES) {
         expect(b.visible && b.isDefault, '"Add this graph": shown, the default button').toBe(true);
         expect(b.y + b.height, '"Add this graph" inside the page').toBeLessThanOrEqual(size.h);
         expect(b.y, '"Add this graph" inside the dialog').toBeGreaterThan(d.y);
+        // a CAN FD frame: the 64-byte bit grid, the dialog still within the page and its buttons in view
+        await hook(page, 'setGraphDialogField', 'frameLen', 64);
+        await page.waitForTimeout(400);
+        const fd = await hook(page, 'graphDialog');
+        await shot(page, `m5-${size.name}-${theme}-fd64`);
+        expect(fd.gridBytes, 'the 64-byte grid').toBe(64);
+        expect(fd.x >= 0 && fd.y >= 0 && fd.x + fd.width <= size.w && fd.y + fd.height <= size.h, `FD: within the page ${JSON.stringify(fd)}`).toBe(true);
+        const fb = fd.addButton;
+        expect(fb.x + fb.width <= size.w && fb.y + fb.height <= size.h, 'FD: "Add this graph" in view').toBe(true);
+        await hook(page, 'setGraphDialogField', 'frameLen', -1);
+        await page.waitForTimeout(300);
+        const b2 = (await hook(page, 'graphDialog')).addButton;
         // a real click on it adds the graph
         await hook(page, 'setGraphDialogField', 'id', 0x1db);
-        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+        await page.mouse.click(b2.x + b2.width / 2, b2.y + b2.height / 2);
         await page.waitForFunction(() => !window.webSavvyCAN.graphDialog().open, null, { timeout: 5000 });
         expect((await hook(page, 'graphState')).graphs).toBe(2);
       });

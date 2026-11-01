@@ -645,6 +645,9 @@ void ConnectionWindow::currentRowChanged(const QModelIndex &current, const QMode
         int busBase = CANConManager::getInstance()->getBusBase(conn_p);
 
         /*if (numBuses > 1)*/ for (int i = 0; i < numBuses; i++) ui->tabBuses->addTab(QString::number(busBase + i));
+#ifdef Q_OS_WASM
+        ui->tabBuses->setVisible(numBuses > 1); // one bus (rc1): no lone "0" that looks like a button (usability study)
+#endif
 
         populateBusDetails(0);
         if (ui->ckEnableConsole->isChecked())
@@ -1017,6 +1020,7 @@ void ConnectionWindow::applyRememberedBus(CANConnection *conn, bool evenWithoutF
     bus.setCanFD(want.isCanFD());
     if (want.getDataRate() > 0) bus.setDataRate(want.getDataRate());
     conn->setBusSettings(0, bus);
+    rememberConnections();   // the bus as set now, for the next visit (it was saved at Create, before the device answered)
     if (isVisible()) populateBusDetails(ui->tabBuses->currentIndex()); // Bus Details, if this window is open
 }
 #endif

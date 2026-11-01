@@ -1,5 +1,6 @@
 // Traffic: the Leaf-like bus, a garbled stream, the dropped-frames counter under overload, unplugging.
-import { test, expect, fake, settle } from '../lib/harness.mjs';
+import { join } from 'node:path';
+import { test, expect, fake, settle, RESULTS } from '../lib/harness.mjs';
 
 async function connected(app, page, opts = {}) {
   await app.open();
@@ -72,6 +73,7 @@ test.describe('unplugged mid-stream, no accessibility layer', () => {
     await click(205, 19);                                    // Connection (the menu row with the tabs)
     await click(282, 47);                                    // Open Connection Window (a tab filling the page)
     await click(427, 445);                                   // Add New Device Connection
+    await page.screenshot({ path: join(RESULTS, 'traffic-unplug-new-connection.png') });
     await click(630, 605);                                   // New Connection: Create New Connection
     await page.waitForFunction(() => window.__rc1.stats().channel.open, null, { timeout: 20000 });
     await fake.setTraffic(page, 'leaf');

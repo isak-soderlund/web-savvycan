@@ -357,8 +357,11 @@ test('M10: twelve tool tabs: at least 84 px, icons, the tab list reaches every t
   expect(await keyFromFrames('Alt+Shift+ArrowLeft'), 'Alt+Shift+Left: round to the last tab').toBe(12);
   // a middle click closes a tab (as Chrome)
   s = await tabs(page);
-  const t = s.tabs[2];
-  await page.mouse.click(t.x + 20, t.y + t.height / 2, { button: 'middle' });
+  const t = s.tabs.findLast((x) => x.visible && x.closable && x.width > 40);   // one in view (the bar is scrolled)
+  await page.mouse.move(t.x + 20, t.y + t.height / 2);
+  await page.mouse.down({ button: 'middle' });
+  await page.waitForTimeout(80);
+  await page.mouse.up({ button: 'middle' });
   await page.waitForTimeout(400);
   expect((await tabs(page)).tabs.length, 'middle click closed it').toBe(12);
 });
