@@ -234,7 +234,14 @@ private:
     //various private storage
     QLabel lbStatusConnected;
     QLabel lbStatusFilename;
-    QLabel lbStatusDropped;     //web-savvycan: frames the connections had to discard
+    bool liveFramesShown = false; // web-savvycan: frames came from a device since the last load/clear
+    QLabel lbStatusDropped;
+    QLabel lbStatusLogging;
+#ifdef Q_OS_WASM
+    DBC_SIGNAL *dbcSignalAt(QPoint pos);
+    GraphParams graphParamsAt(QPoint pos);
+#endif     //web-savvycan: continuous logging, on every tab (usability study M7)
+    void updateLoggingStatus();     //web-savvycan: frames the connections had to discard
     quint64 lastShownDropped = ~0ull;
     void updateDroppedStatus();
     QLabel lbStatusDatabase;

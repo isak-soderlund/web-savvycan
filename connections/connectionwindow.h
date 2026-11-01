@@ -7,6 +7,7 @@
 #include <QSerialPortInfo>
 #include <QDebug>
 #include <QHash>
+#include <QSet>
 #include <QStringList>
 #include <QSettings>
 #include <QTimer>
@@ -76,7 +77,11 @@ private:
     void autoConnect();
     void applyRememberedBus(CANConnection *conn, bool evenWithoutFd);
     QHash<CANConnection *, CANBus> rememberedBus; // remembered GVRET bus settings, set once the device has answered
+    void webSerialPortsChanged();
+    QSet<CANConnection *> wasConnected;  // connections that were up (one that goes down was unplugged or lost)
+    bool autoConnectDone = false;
 #endif
+    void resetConnection(int selIdx);
     void showEvent(QShowEvent *);
     void closeEvent(QCloseEvent *event);
     bool eventFilter(QObject *obj, QEvent *event);

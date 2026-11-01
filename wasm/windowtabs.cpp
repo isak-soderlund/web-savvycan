@@ -15,6 +15,10 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QMenu>
+#include <QShortcut>
+#include <QVBoxLayout>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -39,7 +43,9 @@ static constexpr int kRowHeight = 34;
 static constexpr int kTabTop = 5;
 static constexpr int kTabsGap = 17;      // after the last menu (a divider in the middle)
 static constexpr int kTabMax = 220;      // a tab's width with room to spare (Chrome's are ~240)
-static constexpr int kTabMin = 76;       // the smallest a tool tab gets before the bar scrolls (an elided title)
+static constexpr int kTabMin = 84;       // the smallest a tool tab gets before the bar scrolls (icon + elided title)
+static constexpr int kListButton = 28;   // the tab list's button at the bar's end
+static constexpr int kNarrowPage = 900;  // below this the page says the tool is made for a computer's screen
 
 // The window's own state on the page (window.savvycanTopBar) and its "savvycan-topbar" event, read by the website's
 // bar; setReserve(px) is the page's answer: the width its texts take at the row's right end.
@@ -90,16 +96,67 @@ Colors colors(const QPalette &pal)
 // tabs). A window may set its own with the property "webSavvyCanTabTitle".
 QString tabName(const QWidget *w)
 {
+    // the names of the menu entries that open them (usability study: "File Comparator" was File Comparison, ...)
     static const QHash<QString, QString> names = {
         {QStringLiteral("GraphingWindow"), QApplication::translate("WindowTabs", "Graph")},
         {QStringLiteral("FrameInfoWindow"), QApplication::translate("WindowTabs", "Frame Data Analysis")},
         {QStringLiteral("ConnectionWindow"), QApplication::translate("WindowTabs", "Connection")},
         {QStringLiteral("MainSettingsDialog"), QApplication::translate("WindowTabs", "Preferences")},
+        {QStringLiteral("FileComparatorWindow"), QApplication::translate("WindowTabs", "File Comparison")},
+        {QStringLiteral("DBCComparatorWindow"), QApplication::translate("WindowTabs", "DBC Comparison")},
+        {QStringLiteral("BisectWindow"), QApplication::translate("WindowTabs", "Capture Bisector")},
+        {QStringLiteral("RangeStateWindow"), QApplication::translate("WindowTabs", "Range State")},
+        {QStringLiteral("DiscreteStateWindow"), QApplication::translate("WindowTabs", "Single/Multi State")},
+        {QStringLiteral("DBCMainEditor"), QApplication::translate("WindowTabs", "DBC Editor")},
     };
     const QString own = w->property("webSavvyCanTabTitle").toString();
     if (!own.isEmpty()) return own;
     const QString named = names.value(QString::fromLatin1(w->metaObject()->className()));
     return named.isEmpty() ? w->windowTitle().remove(QStringLiteral("[*]")).trimmed() : named;
+}
+
+// A small icon per tool (a tab narrowed to its minimum still says which tool it is): a rounded square in the tool's
+// group colour (graphs blue, RE tools orange, DBC green, the rest grey) with a two-letter mark.
+QIcon tabIcon(const QWidget *w)
+{
+    struct Mark { const char *cls; const char *text; QRgb color; };
+    static const Mark marks[] = {
+        {"GraphingWindow", "Gr", 0x2f6fd6}, {"TemporalGraphWindow", "Tg", 0x2f6fd6}, {"FrameInfoWindow", "Fd", 0x2f6fd6},
+        {"SnifferWindow", "Sn", 0xd9822b}, {"FlowViewWindow", "Fv", 0xd9822b}, {"RangeStateWindow", "Rs", 0xd9822b},
+        {"DiscreteStateWindow", "Ss", 0xd9822b}, {"BisectWindow", "Bi", 0xd9822b}, {"FileComparatorWindow", "Fc", 0xd9822b},
+        {"DBCComparatorWindow", "Dc", 0x2e9d5b}, {"SearchWindow", "Fs", 0xd9822b}, {"SignalViewerWindow", "Sv", 0x2e9d5b},
+        {"DBCLoadSaveWindow", "Db", 0x2e9d5b}, {"DBCMainEditor", "De", 0x2e9d5b}, {"DBCMessageEditor", "De", 0x2e9d5b},
+        {"DBCSignalEditor", "De", 0x2e9d5b}, {"DBCNodeEditor", "De", 0x2e9d5b},
+        {"ConnectionWindow", "Co", 0x6b7280}, {"MainSettingsDialog", "Pr", 0x6b7280}, {"HelpWindow", "?", 0x6b7280},
+    };
+    static QHash<QString, QIcon> cache;
+    const QString cls = QString::fromLatin1(w->metaObject()->className());
+    if (auto it = cache.find(cls); it != cache.end()) return *it;
+    QString text = cls.left(2);
+    QColor color(0x6b7280);
+    for (const Mark &m : marks)
+        if (cls == QLatin1String(m.cls)) { text = QString::fromLatin1(m.text); color = QColor(m.color); }
+    QIcon icon;
+    for (int scale : {1, 2}) {
+        QPixmap pm(16 * scale, 16 * scale);
+        pm.setDevicePixelRatio(scale);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(color);
+        p.drawRoundedRect(QRectF(0.5, 0.5, 15, 15), 4, 4);
+        QFont f = p.font();
+        f.setPixelSize(9);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(QRectF(0, 0, 16, 16), Qt::AlignCenter, text);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    cache.insert(cls, icon);
+    return icon;
 }
 
 QString css(const QColor &c)
@@ -190,13 +247,13 @@ public:
         int l = 0;
         if (!pinned && count() > 0 && naturalWidth() > room)
             l = qMax(kTabMin, room / count());
-        if (l != limit) {
-            limit = l;
-            // the tabs' sizes again (QTabBar caches them until a tab changes)
-            setIconSize(iconSize() + QSize(1, 0));
-            setIconSize(iconSize() - QSize(1, 0));
-        }
+        limit = l;
     }
+    // The tabs laid out again for the bar's width now and the current tab scrolled into view (QTabBar caches the
+    // sizes and its scroll offset until a tab changes: a bar that grew kept two tabs scrolled under the pinned one
+    // while room was free, and painted the old current tab; usability study M1/M2). QTabBar's refresh() does it:
+    // setElideMode() calls it.
+    void relayout() { setElideMode(elideMode()); update(); }
 
 protected:
     QSize tabSizeHint(int index) const override
@@ -210,6 +267,7 @@ protected:
         QTabBar::mouseMoveEvent(e);
         setHovered(tabAt(e->position().toPoint()));
     }
+    void mouseReleaseEvent(QMouseEvent *e) override;   // a middle click closes the tab (as Chrome)
     void leaveEvent(QEvent *e) override
     {
         QTabBar::leaveEvent(e);
@@ -251,6 +309,7 @@ public:
     QWidget *adopting = nullptr;
     int reserve = 0;           // the page's texts at the row's right end
     int published[5] = {-1, -1, -1, -1, -1};
+    int laidOut[5] = {-1, -1, -1, -1, -1};
 
     Page *pageOf(QObject *o) const
     {
@@ -278,6 +337,12 @@ public:
     void restyle();
     void layoutBar();
     void updateCloseButtons();
+    void keepModalInFront();
+    QToolButton *listButton = nullptr;   // the tab list (every tab, as Chrome's tab search)
+    QLabel *narrowNotice = nullptr;      // the page is too narrow for this tool
+    void showTabList();
+    void step(int delta);
+    void fitModal(QWidget *dialog);
 };
 
 Host *g_host = nullptr;
@@ -288,6 +353,15 @@ void TabStrip::setHovered(int index)
     hovered = index;
     host->updateCloseButtons();
     update();
+}
+
+void TabStrip::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (e->button() == Qt::MiddleButton && !pinned) {
+        const int i = tabAt(e->position().toPoint());
+        if (i >= 0) { host->closeTab(i + 1); return; }
+    }
+    QTabBar::mouseReleaseEvent(e);
 }
 
 void TabStrip::paintEvent(QPaintEvent *e)
@@ -311,7 +385,21 @@ Host::Host(QMainWindow *main) : QObject(main), main(main)
     mainPage = main->takeCentralWidget();
     QWidget *area = new QWidget(main);
     area->setObjectName(QStringLiteral("webSavvyCanTabArea"));
-    stack = new QStackedLayout(area);
+    auto *column = new QVBoxLayout(area);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    // a phone or a narrow window: say what this is (usability study M11)
+    narrowNotice = new QLabel(QApplication::translate("WindowTabs",
+        "SavvyCAN is a desktop tool: it needs a computer's screen (a window at least 900 px wide). The tabs list: \u2304 at the top."));
+    narrowNotice->setWordWrap(true);
+    narrowNotice->setMargin(6);
+    narrowNotice->setObjectName(QStringLiteral("webSavvyCanNarrowNotice"));
+    narrowNotice->setStyleSheet(QStringLiteral("QLabel { background: #fff3cd; color: #5c4400; font-weight: bold; }"));
+    narrowNotice->hide();
+    column->addWidget(narrowNotice);
+    QWidget *stackHost = new QWidget(area);
+    column->addWidget(stackHost, 1);
+    stack = new QStackedLayout(stackHost);
     stack->setStackingMode(QStackedLayout::StackAll);   // a background tab is covered, not hidden (windowtabs.h)
     stack->addWidget(mainPage);
     // Opaque pages: Qt then doesn't paint what a page covers (the windows in the tabs behind keep updating)
@@ -335,6 +423,23 @@ Host::Host(QMainWindow *main) : QObject(main), main(main)
     pin->setObjectName(QStringLiteral("webSavvyCanMainTab"));
     bar->setObjectName(QStringLiteral("webSavvyCanTabs"));
     pin->addTab(QApplication::translate("WindowTabs", "Frames"));
+    listButton = new QToolButton(menu);
+    listButton->setObjectName(QStringLiteral("webSavvyCanTabList"));
+    listButton->setText(QStringLiteral("\u2304"));
+    listButton->setToolTip(QApplication::translate("WindowTabs", "All tabs (Alt+Shift+Left/Right switches tabs)"));
+    listButton->setAccessibleName(QApplication::translate("WindowTabs", "All tabs"));
+    listButton->setFocusPolicy(Qt::NoFocus);
+    listButton->setAutoRaise(true);
+    connect(listButton, &QToolButton::clicked, this, [this] { showTabList(); });
+    listButton->show();
+    // keyboard: Chrome keeps Ctrl+Tab, Ctrl+PageUp/Down and Ctrl+W for its own tabs (a page can't have them)
+    auto *next = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Right), main);
+    auto *prev = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Left), main);
+    auto *closeKey = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_W), main);
+    for (QShortcut *k : {next, prev, closeKey}) k->setContext(Qt::ApplicationShortcut);
+    connect(next, &QShortcut::activated, this, [this] { step(1); });
+    connect(prev, &QShortcut::activated, this, [this] { step(-1); });
+    connect(closeKey, &QShortcut::activated, this, [this] { if (current > 0) closeTab(current); });
     pin->setTabToolTip(0, QApplication::translate("WindowTabs", "SavvyCAN's main screen: the frames"));
     // a click on a tab (also on the tools' current one while the main screen is in front)
     connect(pin, &QTabBar::tabBarClicked, this, [this](int) { select(0); });
@@ -343,7 +448,22 @@ Host::Host(QMainWindow *main) : QObject(main), main(main)
     menu->installEventFilter(this);
     qApp->installEventFilter(this);
     QAccessible::installFactory(tabAccessible);
-    connect(Theme::instance(), &Theme::changed, this, [this] { restyle(); });
+    connect(Theme::instance(), &Theme::changed, this, [this] {
+        restyle();
+        // the row painted in the new theme at once (usability study m4: it kept the old colours until the next click;
+        // the palette reaches the widgets a moment after the change)
+        QTimer::singleShot(0, this, [this] {
+            restyle();
+            for (QWidget *w : {static_cast<QWidget *>(menu), static_cast<QWidget *>(pin), static_cast<QWidget *>(bar),
+                               static_cast<QWidget *>(listButton), divider})
+                w->update();
+            this->main->update();
+        });
+    });
+    // A modal dialog stays in front until it is closed (owner 2026-11-01: a click beside Add New Graph sent it behind
+    // the main window, which fills the page: gone, with what was typed in it). Qt's browser windows raise the window
+    // clicked, also one a modal dialog blocks; the dialog is raised again straight after.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this] { keepModalInFront(); });
     restyle();
     pin->show();
     bar->show();
@@ -369,8 +489,19 @@ bool Host::isCandidate(QWidget *w) const
 bool Host::eventFilter(QObject *o, QEvent *e)
 {
     switch (e->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin:
+    case QEvent::ZOrderChange:
+    case QEvent::WindowActivate:
+        // a press or a raise anywhere while a modal dialog is open: the dialog back in front
+        if (QApplication::activeModalWidget()) QTimer::singleShot(0, this, [this] { keepModalInFront(); });
+        break;
     case QEvent::Show:
         if (o == adopting) return true;   // its showEvent ran when it was shown; not again while it moves in
+        if (o->isWidgetType() && static_cast<QWidget *>(o)->isWindow() && static_cast<QWidget *>(o)->isModal()) {
+            QPointer<QWidget> d(static_cast<QWidget *>(o));
+            QTimer::singleShot(0, this, [this, d] { if (d) fitModal(d); });
+        }
         if (o->isWidgetType()) {
             QWidget *w = static_cast<QWidget *>(o);
             if (w->isWindow() && isCandidate(w)) {
@@ -471,7 +602,7 @@ void Host::openTab(Page *p)
     p->page->show();
     p->open = true;
     tabs.append(p);
-    const int i = bar->addTab(title(p));
+    const int i = bar->addTab(tabIcon(p->tool), title(p));
     bar->setTabToolTip(i, p->tool->windowTitle().remove(QStringLiteral("[*]")).trimmed());
     p->close = new CloseButton(bar);
     QObject::connect(p->close, &QAbstractButton::clicked, this, [this, p] { closeTab(tabOf(p)); });
@@ -567,6 +698,7 @@ void Host::select(int index)
     updateCloseButtons();
     pin->update();
     bar->update();
+    layoutBar();   // the current tab in view (also on a narrow page, where only it may fit)
 }
 
 // As SavvyCAN's close: the window's closeEvent decides (it may ask first); closedByApp follows from its hide.
@@ -634,6 +766,64 @@ void Host::restyle()
     bar->update();
 }
 
+// Every tab in a menu (the current one checked): a click selects it.
+void Host::showTabList()
+{
+    QMenu menuList(main);
+    for (int i = 0; i < count(); i++) {
+        QAction *a = menuList.addAction(i == 0 ? pin->tabIcon(0) : bar->tabIcon(i - 1),
+                                        i == 0 ? pin->tabText(0) : tabs[i - 1]->tool->windowTitle().remove(QStringLiteral("[*]")).trimmed());
+        a->setCheckable(true);
+        a->setChecked(i == current);
+        a->setData(i);
+    }
+    if (QAction *a = menuList.exec(listButton->mapToGlobal(QPoint(0, listButton->height()))))
+        select(a->data().toInt());
+}
+
+void Host::step(int delta)
+{
+    if (count() > 1) select((current + delta + count()) % count());
+}
+
+// The modal dialog in front of every other window (and the keyboard in it): never behind the main window or a tab.
+void Host::keepModalInFront()
+{
+    QWidget *m = QApplication::activeModalWidget();
+    if (!m || !m->isVisible()) return;
+    QWindow *h = m->windowHandle();
+    if (!h) return;
+    // every window that is open above it (a popup of the dialog, a message box it opened) stays: only the main
+    // window and the dialog's own parent windows are under it
+    if (QGuiApplication::focusWindow() != h) {
+        QWindow *f = QGuiApplication::focusWindow();
+        const bool ownChild = f && f->transientParent() == h;
+        if (!ownChild) {
+            h->raise();
+            h->requestActivate();
+        }
+    }
+}
+
+// A modal dialog within the page: at most the page's size (its own scroll area, if it has one, takes the rest), and
+// where it can be seen whole: its title bar never above the page, its buttons never below it (usability study M5).
+void Host::fitModal(QWidget *d)
+{
+    const QSize page = main->size();
+    QSize s = d->size();
+    if (s.height() > page.height() - 8 || s.width() > page.width() - 8) {
+        d->setMaximumSize(QSize(qMax(200, page.width() - 8), qMax(200, page.height() - 8)));
+        d->resize(qMin(s.width(), d->maximumWidth()), qMin(s.height(), d->maximumHeight()));
+    }
+    // frame included (the title bar); centred on the page (after a dialog shrinks itself to its content in its
+    // showEvent it was left where its old, taller size had put it)
+    QRect f = d->frameGeometry();
+    QPoint at((page.width() - f.width()) / 2, qMax(0, (page.height() - f.height()) / 2));
+    at.setX(qBound(0, at.x(), qMax(0, page.width() - f.width())));
+    at.setY(qBound(0, at.y(), qMax(0, page.height() - f.height())));
+    if (at != f.topLeft()) d->move(d->pos() + (at - f.topLeft()));
+}
+
 void Host::updateCloseButtons()
 {
     for (int i = 0; i < bar->count(); i++)
@@ -654,14 +844,31 @@ void Host::layoutBar()
         if (r.isValid() && !r.isEmpty()) left = qMax(left, r.right() + 1);
     }
     left += kTabsGap;
-    const int pinWidth = pin->naturalWidth();
+    int pinWidth = pin->naturalWidth();
+    const int natural = pinWidth + bar->naturalWidth() + kListButton;
+    int room = qMax(0, menu->width() - left - pinWidth - reserve - 8 - kListButton);
+    // too narrow for the pinned tab and one more: while a tool is in front, its tab takes the pinned tab's place
+    // (the current tab is always in view; the list button reaches the others)
+    const bool narrow = room < kTabMin && bar->count() > 0 && current > 0;
+    pin->setVisible(!narrow);
+    if (narrow) { room += pinWidth; pinWidth = 0; }
     pin->setGeometry(left, kTabTop, pinWidth, kRowHeight - kTabTop);
-    const int natural = pinWidth + bar->naturalWidth();
-    const int room = qMax(0, menu->width() - left - pinWidth - reserve - 8);
     bar->fit(room);
-    const int barWidth = qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), room);
+    const int barWidth = qMax(0, qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), qMax(room, narrow ? kTabMin : 0)));
     bar->setGeometry(left + pinWidth, kTabTop, barWidth, kRowHeight - kTabTop);
-    const int width = pinWidth + barWidth;
+    // laid out again when anything that moves the tabs changed (not on every call: refresh() asks the menu bar for a
+    // layout, which calls this again)
+    const int sig[5] = {bar->count(), bar->limit, barWidth, current, bar->naturalWidth()};
+    if (!std::equal(sig, sig + 5, laidOut)) {
+        std::copy(sig, sig + 5, laidOut);
+        bar->relayout();
+    }
+    if (current > 0 && bar->currentIndex() != current - 1) bar->setCurrentIndex(current - 1);
+    pin->update();
+    listButton->setGeometry(left + pinWidth + barWidth + 2, kTabTop + 3, kListButton - 4, kRowHeight - kTabTop - 6);
+    listButton->setVisible(bar->count() > 0);
+    const int width = pinWidth + barWidth + (bar->count() > 0 ? kListButton : 0);
+    narrowNotice->setVisible(main->width() < kNarrowPage);
     divider->setGeometry(left - kTabsGap / 2 - 1, kTabTop + 7, 1, kRowHeight - kTabTop - 12);
     const int now[5] = {menu->height(), kTabTop, left, natural, left + width};
     if (!std::equal(now, now + 5, published)) {
@@ -744,6 +951,11 @@ QJsonObject WindowTabs::state()
     o.insert("barWidth", h->bar->x() + h->bar->width() - h->pin->x());
     o.insert("natural", h->pin->naturalWidth() + h->bar->naturalWidth());
     o.insert("reserve", h->reserve);
+    // the tab list's button (page coordinates: the menu bar is at the page's top left) and the narrow-page notice
+    o.insert("listButton", QJsonObject{{"x", h->listButton->x()}, {"y", h->listButton->y()}, {"width", h->listButton->width()},
+                                       {"height", h->listButton->height()}, {"visible", h->listButton->isVisible()}});
+    o.insert("narrowNotice", h->narrowNotice->isVisible());
+    o.insert("pinVisible", h->pin->isVisible());
     o.insert("hosted", int(h->pages.size()));
     // the page shown: the current tab's page is on top of the stack and fills the area
     QWidget *top = h->current == 0 ? h->mainPage : h->tabs[h->current - 1]->page;

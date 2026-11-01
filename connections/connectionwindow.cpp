@@ -60,10 +60,11 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     // visit and plugged in). The browser lists those a moment after start-up: autoConnect() once it has. Without such
     // a port nothing happens (the chooser needs a click). Preferences: "Connect to the last device when the page
     // opens" (Main/SaveRestoreConnections, on by default here).
-    if (settings.value("Main/SaveRestoreConnections", true).toBool() && WebSerialHub::isSupported())
+    // Every later change of the ports (a device plugged in or out) goes to webSerialPortsChanged(): a connection lost
+    // by an unplug is made again when its port comes back (usability study M3).
+    if (WebSerialHub::isSupported())
     {
-        connect(WebSerialHub::instance(), &WebSerialHub::portsChanged, this, &ConnectionWindow::autoConnect,
-                Qt::SingleShotConnection);
+        connect(WebSerialHub::instance(), &WebSerialHub::portsChanged, this, &ConnectionWindow::webSerialPortsChanged);
         WebSerialHub::listPorts();
     }
 #else
@@ -107,6 +108,10 @@ ConnectionWindow::ConnectionWindow(QWidget *parent) :
     ui->cbDataRate->addItem("4000000");
     ui->cbDataRate->addItem("5000000");
 
+#ifdef Q_OS_WASM
+    ui->cbBusSpeed->setCurrentIndex(-1); // nothing shown until a device has told its bus (no made-up "33333")
+    ui->cbDataRate->setCurrentIndex(-1);
+#endif
     rxBroadcastGVRET = new QUdpSocket(this);
     //Need to make sure it tries to share the address in case there are
     //multiple instances of SavvyCAN running.
@@ -316,6 +321,19 @@ void ConnectionWindow::handleNewConn()
         conn = create(newType, newPort, newDriver, newSerialSpeed, newBusSpeed, newCanFd, newDataRate, newListenOnly, newActive);
         if (conn)
         {
+#ifdef Q_OS_WASM
+            // GVRET: the bus as chosen in the dialog, enabled, set once the device has answered (as auto-connect does)
+            if (newType == CANCon::GVRET_SERIAL && newBusSpeed > 0)
+            {
+                CANBus bus;
+                bus.setSpeed(newBusSpeed);
+                bus.setCanFD(newCanFd);
+                bus.setDataRate(newDataRate);
+                bus.setListenOnly(false);
+                bus.setActive(true);
+                rememberedBus.insert(conn, bus);
+            }
+#endif
             connModel->add(conn);
             ui->tableConnections->setCurrentIndex(connModel->index(connModel->rowCount() - 1, 1));
             rememberConnections();
@@ -338,6 +356,7 @@ void ConnectionWindow::handleRemoveConn()
     connModel->remove(conn_p);
 #ifdef Q_OS_WASM
     rememberedBus.remove(conn_p);
+    wasConnected.remove(conn_p);
 #endif
     rememberConnections(); // the ones left, if any: the last one stays remembered
 
@@ -351,13 +370,19 @@ void ConnectionWindow::handleRemoveConn()
 
 void ConnectionWindow::handleResetConn()
 {
+    int selIdx = ui->tableConnections->selectionModel()->currentIndex().row();
+    if (selIdx <0) return;
+    resetConnection(selIdx);
+}
+
+// The connection at selIdx made again on its port, with its bus as it was (Reset Selected Device; in the browser also
+// when an unplugged device comes back).
+void ConnectionWindow::resetConnection(int selIdx)
+{
     QString port, driver;
     CANCon::type type;
     int serSpeed, busSpeed, dataRate;
     bool canFd;
-
-    int selIdx = ui->tableConnections->selectionModel()->currentIndex().row();
-    if (selIdx <0) return;
 
     qDebug() << "remove connection at index: " << selIdx;
 
@@ -390,12 +415,36 @@ void ConnectionWindow::handleResetConn()
 
     /* stop and delete connection */
     conn_p->stop();
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M3): the new connection gets the old one's bus settings (below); the old one
+    // (deleted by replace()) loses its pending ones.
+    rememberedBus.remove(conn_p);
+    wasConnected.remove(conn_p);
+#endif
 
     conn_p = nullptr;
 
     conn_p = create(type, port, driver, serSpeed, busSpeed, canFd, dataRate, listenOnly, active);
     if (conn_p) {
+#ifdef Q_OS_WASM
+        // the bus as it was (enabled again if it was), set once the device has answered
+        if (type == CANCon::GVRET_SERIAL && busSpeed > 0)
+        {
+            CANBus want;
+            want.setSpeed(busSpeed);
+            want.setCanFD(canFd);
+            want.setDataRate(dataRate);
+            want.setListenOnly(listenOnly);
+            want.setActive(active);
+            rememberedBus.insert(conn_p, want);
+        }
+#endif
         connModel->replace(selIdx, conn_p);
+        // the row stays selected, and Bus Details show the new connection
+        if (ui->tableConnections->currentIndex().row() >= 0 && ui->tableConnections->currentIndex().row() != selIdx)
+            return;
+        ui->tableConnections->selectRow(selIdx);
+        currentRowChanged(ui->tableConnections->currentIndex(), QModelIndex());
     }
 }
 
@@ -410,7 +459,13 @@ void ConnectionWindow::connectionStatus(CANConStatus pStatus)
     connModel->refresh();
     ui->tableConnections->selectRow(selIdx);
 #ifdef Q_OS_WASM
-    if (auto *conn = qobject_cast<CANConnection *>(sender())) applyRememberedBus(conn, false);
+    if (auto *conn = qobject_cast<CANConnection *>(sender()))
+    {
+        if (conn->getStatus() == CANCon::CONNECTED) wasConnected.insert(conn);
+        applyRememberedBus(conn, false);
+    }
+    // Bus Details as the device is now (connected or not, its bus as it answered)
+    if (selIdx >= 0 && isVisible()) populateBusDetails(qMax(0, ui->tabBuses->currentIndex()));
 #endif
 }
 
@@ -486,18 +541,39 @@ void ConnectionWindow::populateBusDetails(int offset)
         CANBus bus;
         if(!conn_p) return;
 
+#ifdef Q_OS_WASM
+        // web-savvycan (usability study B1): Bus Details show the real state. Until the device has told us its bus
+        // (or while the bus chosen at Create New Connection is being set) the group is greyed out and says why; it
+        // showed SavvyCAN's first list entries ("Speed 33333", Enable Bus off) as if they were the device's.
+        const bool pending = rememberedBus.contains(conn_p);
+        const bool known = conn_p->getStatus() == CANCon::CONNECTED && conn_p->getBusSettings(offset, bus);
+        if (pending) bus = rememberedBus.value(conn_p);
+        ui->groupBus->setEnabled(known && !pending);
+        ui->groupBus->setTitle(known && !pending ? tr("Bus Details:")
+                               : pending ? tr("Bus Details: (setting up the bus...)")
+                               : conn_p->getStatus() == CANCon::CONNECTED ? tr("Bus Details: (waiting for the device...)")
+                               : tr("Bus Details: (not connected)"));
+        if (!known && !pending)
+        {
+            ui->cbBusSpeed->setCurrentIndex(-1);
+            ui->ckEnable->setChecked(false);
+            ui->ckListenOnly->setChecked(false);
+            return;
+        }
+#else
         if (!conn_p->getBusSettings(offset, bus))
         {
             qDebug() << "Could not retrieve bus settings!";
             return;
         }
+#endif
 
         //int busBase = CANConManager::getInstance()->getBusBase(conn_p);
         //ui->lblBusNum->setText(QString::number(busBase + offset));
         ui->ckListenOnly->setChecked(bus.isListenOnly());
         ui->ckEnable->setChecked(bus.isActive());
         if (conn_p->getType() == CANCon::type::SERIALBUS || conn_p->getType() == CANCon::type::LAWICEL ||
-            bus.isCanFDCapable()) //GVRET: the device said this bus can do CAN FD (GET_FD reply)
+            bus.isCanFDCapable() || bus.isCanFD()) //GVRET: the device said this bus can do CAN FD (GET_FD reply)
         {
             ui->canFDEnable->setVisible(true);
             ui->canFDEnable_label->setVisible(true);
@@ -881,6 +957,30 @@ void ConnectionWindow::rememberConnections()
 }
 
 #ifdef Q_OS_WASM
+// The browser's ports changed: the first time (start-up) the remembered connection is made (autoConnect, if
+// Preferences allow it); later, a connection that went down while its port was unplugged is made again once the port
+// is back (Chrome's "connect" event), as auto-connect makes it: the same port, its bus as it was (enabled again).
+void ConnectionWindow::webSerialPortsChanged()
+{
+    if (!autoConnectDone)
+    {
+        autoConnectDone = true;
+        if (QSettings().value("Main/SaveRestoreConnections", true).toBool()) autoConnect();
+        return;
+    }
+    QStringList available;
+    for (const QSerialPortInfo &info : QSerialPortInfo::availablePorts()) available << info.portName();
+    for (int i = 0; i < connModel->rowCount(); i++)
+    {
+        CANConnection *conn = connModel->getAtIdx(i);
+        if (conn && conn->getStatus() != CANCon::CONNECTED && wasConnected.contains(conn) && available.contains(conn->getPort()))
+        {
+            qDebug() << "Device back on" << conn->getPort() << ": connecting again";
+            resetConnection(i);
+        }
+    }
+}
+
 // The browser has listed the ports the page may open (portsChanged after WebSerialHub::listPorts()): the remembered
 // connections on one of those ports are made again. None (no port granted, or not plugged in): nothing happens.
 void ConnectionWindow::autoConnect()

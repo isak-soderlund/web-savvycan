@@ -128,6 +128,13 @@ window, its DBC signal); actions where Qt's combo boxes, tables and trees aren't
 (the File Manager's row), `dbcEdit(msg, sig?)` (the editor's tree item double-clicked), `signalViewerPick(node, msg,
 sig)` / `graphDialogPick(node, msg, sig)` (the Node/Message/Signal boxes), `traceContextMenu(fromEnd, line)` (a right
 click on line `line` of a row's Data cell; the test picks the menu entry by name).
+Usability fixes (2026-11-01): `modal()` (the modal dialog open: class, title, its frame on the page, `focused`,
+`stackIndex`/`topIndex`: equal when it is the window in front), `connectionState()` (the connection window's rows as
+shown, the selected row, Bus Details: enabled, title, speed, Enable Bus, CAN FD, data rate), `statusBar()` (the status
+bar's labels: connection, file, logging, dropped), `rightPanel()` (the main screen's right panel: each widget's place, a
+label's text height); `graphDialog()` also gives its frame (`x`, `y`, `width`, `height`), `txtName` and `addButton`
+(place, `visible`, `isDefault`); `tabs()` also `listButton` (the tab list's button), `narrowNotice`, `pinVisible`;
+`search()` also `results` (the matches listed in the tab), `searchShow(i)` (a match double-clicked).
 `memory()`: the page's memory: `heapUsed` (malloc's bytes in use now), `maxFootprint` (the most malloc ever had: the
 peak), `heapSize` (the wasm memory), `storeBytes` and `frames` (the trace's frame store).
 
@@ -146,8 +153,10 @@ peak), `heapSize` (the wasm memory), `storeBytes` and `frames` (the trace's fram
   test with its name.
 - Combo boxes are mirrored without a usable box: the driver gives a neighbouring checkbox the focus with two real
   clicks, tabs to the combo box and types the value (QComboBox's keyboard search). Not through the popup.
-- Bus Details' checkboxes are all named "Bus Details:" (their labels aren't buddies): Listen Only, Enable Bus, Enable
-  CAN FD in that order. They fill in from the device once the GVRET connection is up, so they are set after that.
+- `connect()` sets the bus in the New Connection dialog for GVRET too (CAN Bus Speed, CAN-FD, CAN-FD data rate: Create
+  New Connection enables the GVRET bus with them since 2026-11-01); `connect({busDetails: true})` sets it afterwards
+  through SavvyCAN's Bus Details instead. Bus Details' checkboxes are all named "Bus Details:" (their labels aren't
+  buddies): Listen Only, Enable Bus, Enable CAN FD in that order; the group is greyed out until the device has answered.
 - After connecting the driver closes the connection window (Escape): while it is open the main window's menus don't
   react.
 - Unplugging with the accessibility layer on hits a Qt 6.12 bug (`setAttribute` of undefined from Qt's
@@ -184,8 +193,9 @@ peak), `heapSize` (the wasm memory), `storeBytes` and `frames` (the trace's fram
 | download (`download`, `firefox`) | the logging module alone: rows written in batches, one download named by the start time, byte for byte SavvyCAN's own rows (`nativecsv_tool gen`) and loaded by SavvyCAN's parser; `_blob()` while logging; the name given at stop; an empty log; a second log; "leave site?" while logging |
 | fullload `@long` | 60 s at 8 000 classic / 6 900 FD64 frames/s: accounting, rc1-side loss < 0.1 %, 10 ms timer lateness p95 < 50 ms, no stall > 1 s; `results/fullload-*.json` |
 | large `@large` | gigabytes of rows through the logging module, one download: size and SHA-256, JS heap, browser PSS and profile size every 256 MB; `results/large-*.json` |
-| tabs | the windows as tabs (owner 2026-10-30): the graphing window, Frame Data Analysis, Temporal Graph and the connection window each open as a tab; real clicks beside their content (where the floating window used to be buried) keep them in front; the main screen is the first tab, not closable; switching by mouse on the tabs shows the right page; reopening from the menu switches to the tab (graphing windows get numbered tabs); the × (shown on the current and the hovered tab) closes the window as SavvyCAN does and the menu reopens it; a live graph keeps taking frames with its tab in the background; Escape doesn't close a tab; 13 tabs: equal widths, elided, every one reachable, the page's reserve kept, all closed back to the main screen; light and dark pictures `results/tabs/` |
+| tabs | the windows as tabs (owner 2026-10-30): the graphing window, Frame Data Analysis, Temporal Graph and the connection window each open as a tab; real clicks beside their content (where the floating window used to be buried) keep them in front; the main screen is the first tab, not closable; switching by mouse on the tabs shows the right page; reopening from the menu switches to the tab (graphing windows get numbered tabs); the × (shown on the current and the hovered tab) closes the window as SavvyCAN does and the menu reopens it; a live graph keeps taking frames with its tab in the background; Escape doesn't close a tab; 13 tabs: equal widths, elided, every one reachable, the page's reserve kept, all closed back to the main screen; usability fixes: at 1280x800 seven tabs (Preferences, Flow View, Frame Data Analysis, Range State, Capture Bisector, DBC Comparison) all in view after each, none under the pinned tab, the painted current tab (pixels) = the shown one, also after the page's reserve changes and real clicks (light, dark); twelve tool tabs at least 84 px, the tab list (⌄) by a real click picks a tab, Alt+Shift+Left/Right, a middle click closes; 390 and 768 px: the desktop-tool notice, the current tab always in view; light and dark pictures `results/tabs/` |
 | screenshots `@screenshots` | pictures only: main window with traffic, RE Tools menu, About, Preferences, light and dark |
+| usability | the usability study's fixes (2026-11-01; RESOLVE.md "Usability fixes"): B1 GVRET's bus from the New Connection dialog, enabled at Create (rc1's channel as chosen, frames without Bus Details, Bus Details as the device has it, the port as "resolve-can-1"), Bus Details + Save still work; M3 unplug (the status bar says so), replug reconnects by itself with the bus enabled, Reset Selected Device keeps the row and re-enables the bus; M4 a graph made before its ID's frames (at least a second of data in view, Reset View from the first point, through the plot's right-click menu); modal dialogs (Add New Graph with typed values, New Connection, About) stay in front after real clicks on the tabs, the top bar, the page and the status bar, light and dark; Enter adds the graph; M5 Graph Settings within the page at 1440x800@2, 1512x860@2, 1280x650, 1280x800, 1024x640@1.25, 1024x600 (light, dark), "Add this graph" in view, the default, a real click adds; M8 Save Log File / Save Filtered Log File: GVRET CSV `SavvyCAN_<time>.csv` of every frame, candump from the format list; M9 right click without a DBC: Add New Graph with the ID and byte, Cancel leaves no tab, Enter graphs the byte; M6 Frame Search's matches listed (typed ID without Enable), Show in Frames selects the row; M7 the right panel without overlaps at 1280x800 and 1024x640@1.25, LOGGING whole, logging in the status bar on another tab, "Live capture"; m3 Interpret Frames after a reload. Pictures `results/usability/` |
 | every test | no console error, no uncaught exception |
 
 Without `dist/SavvyCAN.html` every `app` test is skipped with that reason (the smoke spec fails). `run.sh` uses port 8751 for its server and

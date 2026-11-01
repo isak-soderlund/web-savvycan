@@ -1,6 +1,8 @@
 #include "framefileio.h"
 
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QFileDialog>
 #include <QProgressDialog>
 #include <QDateTime>
 #include <QRegularExpression>
@@ -70,9 +72,24 @@ bool FrameFileIO::saveFrameFile(QString &fileName, const QVector<CommFrame>* fra
     dialog.setViewMode(QFileDialog::Detail);
     dialog.setAcceptMode(QFileDialog::AcceptSave);
 
-    if (dialog.exec() == QDialog::Accepted)
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M8): in the browser Qt's save dialog asked Chrome's save picker for a file it then
+    // never wrote. Now the format is picked from SavvyCAN's list (GVRET CSV first), the file is written to the page's
+    // in-memory file system by SavvyCAN's own writer and handed to the browser as a download named by the time
+    // (SavvyCAN_YYYY-MM-DD_HH-MM-SS.<ext>, as the continuous log), then deleted there.
+    bool picked = false;
+    const QString chosen = QInputDialog::getItem(qApp->activeWindow(), tr("Save Log File"),
+                                                 tr("File format (downloaded by the browser):"), filters, 0, false, &picked);
+    if (picked)
+    {
+        filename = QStringLiteral("/tmp/SavvyCAN_") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
+#else
+    const bool picked = dialog.exec() == QDialog::Accepted;
+    if (picked)
     {
         filename = dialog.selectedFiles()[0];
+        const QString chosen = dialog.selectedNameFilter();
+#endif
 
         QProgressDialog progress(qApp->activeWindow());
         progress.setWindowModality(Qt::WindowModal);
@@ -84,76 +101,76 @@ bool FrameFileIO::saveFrameFile(QString &fileName, const QVector<CommFrame>* fra
 
         qApp->processEvents();
 
-        if (dialog.selectedNameFilter() == filters[0])
+        if (chosen == filters[0])
         {
             if (!filename.contains('.')) filename += ".csv";
             result = saveNativeCSVFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[1])
+        if (chosen == filters[1])
         {
             if (!filename.contains('.')) filename += ".txt";
             result = saveCRTDFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[2])
+        if (chosen == filters[2])
         {
             if (!filename.contains('.')) filename += ".csv";
             result = saveGenericCSVFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[3])
+        if (chosen == filters[3])
         {
             if (!filename.contains('.')) filename += ".log";
             result = saveLogFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[4])
+        if (chosen == filters[4])
         {
             if (!filename.contains('.')) filename += ".log";
             result = saveMicrochipFile(filename, frameCache);
         }
 
-        if (dialog.selectedNameFilter() == filters[5])
+        if (chosen == filters[5])
         {
             if (!filename.contains('.')) filename += ".trace";
             result = saveTraceFile(filename, frameCache);
         }
 
-        if (dialog.selectedNameFilter() == filters[6])
+        if (chosen == filters[6])
         {
             if (!filename.contains('.')) filename += ".csv";
             result = saveIXXATFile(filename, frameCache);
         }
 
-        if (dialog.selectedNameFilter() == filters[7])
+        if (chosen == filters[7])
         {
             if (!filename.contains('.')) filename += ".can";
             result = saveCANDOFile(filename, frameCache);
         }
 
-        if (dialog.selectedNameFilter() == filters[8])
+        if (chosen == filters[8])
         {
             if (!filename.contains('.')) filename += ".csv";
             result = saveVehicleSpyFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[9])
+        if (chosen == filters[9])
         {
             if (!filename.contains('.')) filename += ".log";
-            saveCanDumpFile(filename,frameCache);
+            result = saveCanDumpFile(filename,frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[10])
+        if (chosen == filters[10])
         {
             if (!filename.contains('.')) filename += ".csv";
             result = saveCabanaFile(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[11])
+        if (chosen == filters[11])
         {
             if (!filename.contains('.')) filename += ".asc";
             result = saveCanalyzerASC(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[12])
+        if (chosen == filters[12])
         {
             if (!filename.contains('.')) filename += ".trc";
             result = saveCARBUSAnalzyer(filename, frameCache);
         }
-        if (dialog.selectedNameFilter() == filters[13])
+        if (chosen == filters[13])
         {
             if (!filename.contains('.')) filename += ".trc";
             result = savePCANFile(filename, frameCache);
@@ -165,7 +182,16 @@ bool FrameFileIO::saveFrameFile(QString &fileName, const QVector<CommFrame>* fra
         {
             QStringList fileList = filename.split('/');
             fileName = fileList[fileList.length() - 1];
+#ifdef Q_OS_WASM
+            QFile written(filename);
+            if (!written.open(QIODevice::ReadOnly)) return false;
+            const QByteArray bytes = written.readAll();
+            written.close();
+            QFile::remove(filename);
+            QFileDialog::saveFileContent(bytes, fileName);
+#else
             settings.setValue("FileIO/LoadSaveDirectory", dialog.directory().path());
+#endif
             return true;
         }
         return false;

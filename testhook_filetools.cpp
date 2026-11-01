@@ -4,6 +4,7 @@
 //
 // webSavvyCAN.bisect() / bisectSet({...}), fileCompare(), dbcCompare(), search() / searchSet({...}): below.
 
+#include <QTableWidget>
 #include "testhook.h"
 #include "wasm/windowtabs.h"
 #include "bisectwindow.h"
@@ -240,7 +241,26 @@ static QJsonObject searchState()
     o.insert("dbc", dbc);
     if (auto *view = MainWindow::getReference()->findChild<QTableView *>("canFramesView"))
         o.insert("selectedRow", view->currentIndex().isValid() ? view->currentIndex().row() : -1);
+    // the matches listed in the tab (usability study M6)
+    QJsonArray results;
+    if (auto *t = win->findChild<QTableWidget *>("searchResults"))
+        for (int r = 0; r < t->rowCount(); r++) {
+            auto cell = [t, r](int c) { return t->item(r, c) ? t->item(r, c)->text() : QString(); };
+            results.append(QJsonObject{{"time", cell(0)}, {"id", cell(1)}, {"len", cell(2)}, {"data", cell(3)}});
+        }
+    o.insert("results", results);
     return o;
+}
+
+// The matches list's row i double-clicked (Show in Frames)
+static int searchShow(int i)
+{
+    SearchWindow *win = window<SearchWindow>();
+    auto *t = win ? win->findChild<QTableWidget *>("searchResults") : nullptr;
+    if (!t || i < 0 || i >= t->rowCount()) return 0;
+    t->setCurrentCell(i, 0);
+    QMetaObject::invokeMethod(t, "cellDoubleClicked", Q_ARG(int, i), Q_ARG(int, 0));
+    return 1;
 }
 
 // {id: '0x7E8' | null (any ID), len: n | null (any length), dir: 'both'|'rx'|'tx', startBit, bits, intel, signed, scale,
@@ -302,6 +322,7 @@ EMSCRIPTEN_KEEPALIVE const char *wsc_filecompare_state() { return keep(fileCompa
 EMSCRIPTEN_KEEPALIVE const char *wsc_dbccompare_state() { return keep(dbcCompareState()); }
 EMSCRIPTEN_KEEPALIVE const char *wsc_search_state() { return keep(searchState()); }
 EMSCRIPTEN_KEEPALIVE int wsc_search_set() { return searchSet(args()); }
+EMSCRIPTEN_KEEPALIVE int wsc_search_show(int i) { return searchShow(i); }
 }
 
 EM_JS(void, wsc_install_filetools_hook, (), {
@@ -316,6 +337,7 @@ EM_JS(void, wsc_install_filetools_hook, (), {
         dbcCompare: () => JSON.parse(UTF8ToString(_wsc_dbccompare_state())),
         search: () => JSON.parse(UTF8ToString(_wsc_search_state())),
         searchSet: (o) => call(_wsc_search_set, o),
+        searchShow: (i) => _wsc_search_show(i | 0) === 1,
     });
 });
 

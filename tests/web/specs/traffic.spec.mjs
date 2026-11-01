@@ -55,12 +55,13 @@ test('overload: rc1 at 5x its real rate (40 000/s); the dropped-frames counter a
 });
 
 // Unplugging: as users run it, with no accessibility layer (with it, Qt 6.12 throws "setAttribute of undefined" on unplug
-// and stops drawing; README), plain mouse clicks on Qt's canvas at the positions of the 1280x800 viewport (the connection window is a tab since
-// 2026-10-30). GVRET is the New Connection dialog's default and the
-// granted port is preselected, so no combo box is needed.
+// and stops drawing; README), plain mouse clicks on Qt's canvas at the positions of the 1280x800 viewport (the connection
+// window is a tab since 2026-10-30). GVRET is the New Connection dialog's default and the granted port is preselected;
+// its bus fields default to 500 kbit/s, and Create New Connection enables the bus (usability fixes 2026-11-01). Plugged
+// back in, the connection is made again by itself (Web Serial's connect event), the bus as it was.
 test.describe('unplugged mid-stream, no accessibility layer', () => {
   test.use({ fakeOptions: { serial: { granted: true } } });
-  test('rc1 unplugged while frames arrive: no page error; plugged back in: reconnects, frames again', async ({ page, app }) => {
+  test('rc1 unplugged while frames arrive: no page error; plugged back in: reconnects by itself, frames again', async ({ page, app }) => {
     await page.goto('/SavvyCAN.html');
     await page.waitForFunction(() => window.webSavvyCAN, null, { timeout: 60000 });
     await page.waitForTimeout(1500);
@@ -68,18 +69,11 @@ test.describe('unplugged mid-stream, no accessibility layer', () => {
       await page.mouse.click(x, y);
       await page.waitForTimeout(700);
     };
-    const addConnection = async (addY) => {
-      await click(427, addY);                                // Add New Device Connection (moves up once a row is listed)
-      await click(630, 605);                                 // New Connection: Create New Connection
-      await page.waitForFunction(() => window.webSavvyCAN.stats().connected, null, { timeout: 20000 });
-      await page.waitForTimeout(5000);                       // Bus Details filled in from the device (ESP32 start)
-      await click(180, 617);                                 // Enable Bus
-      await click(503, 704);                                 // Save Bus Settings
-      await page.waitForFunction(() => window.__rc1.stats().channel.open, null, { timeout: 10000 });
-    };
     await click(205, 19);                                    // Connection (the menu row with the tabs)
     await click(282, 47);                                    // Open Connection Window (a tab filling the page)
-    await addConnection(445);
+    await click(427, 445);                                   // Add New Device Connection
+    await click(630, 605);                                   // New Connection: Create New Connection
+    await page.waitForFunction(() => window.__rc1.stats().channel.open, null, { timeout: 20000 });
     await fake.setTraffic(page, 'leaf');
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.__rc1.unplug());
@@ -87,8 +81,7 @@ test.describe('unplugged mid-stream, no accessibility layer', () => {
     const before = (await fake.appStats(page)).framesReceived;
     expect(before).toBeGreaterThan(0);
     await page.evaluate(() => window.__rc1.replug());
-    await page.waitForTimeout(1000);
-    await addConnection(414);
+    await page.waitForFunction(() => window.__rc1.stats().channel.open, null, { timeout: 20000 });
     await fake.setTraffic(page, 'leaf', { seconds: 1 });
     await page.waitForTimeout(1300);
     const [s, a] = await settle(page);

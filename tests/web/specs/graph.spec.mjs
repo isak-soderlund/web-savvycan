@@ -13,11 +13,15 @@ import { test, expect, fake, RESULTS, saveResult } from '../lib/harness.mjs';
 const state = (page) => page.evaluate(() => window.webSavvyCAN.graphState());
 const MB = (b) => (b / 1048576).toFixed(1);
 const hex = (b) => b.toString(16).toUpperCase().padStart(2, '0');
-/** A menu of the graphing window (its menu bar comes after the main window's in the accessibility tree, which has a
- * hidden View menu of its own). */
+/** An entry of the graphing window's Graph / View / Legend menus (in the plot's right-click menu in the browser). */
 async function graphMenu(page, top, item) {
-  await page.getByRole('menuitem', { name: new RegExp(`^${top}$`) }).last().click({ force: true });
-  await page.getByRole('menuitem', { name: new RegExp(`^${item}$`) }).last().click({ force: true });
+  // the graphing window has no menu bar in the browser (owner 2026-11-01): its Graph / View / Legend entries are in
+  // the plot's right-click menu, grouped under those names (`top` is the group, kept for reading)
+  void top;
+  const vp = page.viewportSize();
+  await page.mouse.click(vp.width / 2, vp.height / 2, { button: 'right' });
+  await page.waitForTimeout(300);
+  await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).last().click({ force: true });
 }
 
 /**

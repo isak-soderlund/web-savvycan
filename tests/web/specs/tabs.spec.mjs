@@ -246,3 +246,133 @@ test('reopening a window and clicking in it never hangs the page (screen-reader 
   expect(await answers(page), 'the page answers after clicks in Frame Search opened again').toBe(true);
   expect((await tabs(page)).tabs.filter((t) => t.class === 'SearchWindow').length, 'one Frame Search tab').toBe(1);
 });
+
+// ---- Usability study 2026-10-30 (M1, M2, M10, M11, m10): the bar at 1280 px, readable at many tabs, narrow pages.
+/** Which tab the bar paints as current: the one whose body has the page's colour (the others the strip's). Sampled
+ * at the tab's lower left, inside its padding (no text, no close button), with the mouse away from the bar. */
+async function paintedCurrent(page) {
+  await page.mouse.move(640, 500);
+  await page.waitForTimeout(150);
+  const s = await tabs(page);
+  const png = await page.screenshot();
+  return page.evaluate(async ([b64, s]) => {
+    const img = await new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = 'data:image/png;base64,' + b64; });
+    const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const px = (x, y) => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3));
+    const pageColor = px(4, s.rowHeight + 4);
+    const near = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < 10;
+    return s.tabs.map((t, i) => (t.visible && t.width > 10 && near(px(t.x + 4, t.y + t.height - 3), pageColor) ? i : -1)).filter((i) => i >= 0);
+  }, [png.toString('base64'), s]);
+}
+/** No tab hidden while the bar has room: every tab in view, inside the bar, none under the pinned Frames tab. */
+async function expectAllFit(page, what) {
+  const s = await tabs(page);
+  const pinRight = s.tabs[0].x + s.tabs[0].width;
+  for (const [i, t] of s.tabs.entries()) {
+    expect(t.visible, `${what}: tab ${i} "${t.title}" in view`).toBe(true);
+    if (i > 0) expect(t.x, `${what}: tab ${i} not under the pinned tab`).toBeGreaterThanOrEqual(pinRight - 1);
+  }
+  return s;
+}
+
+const SEVEN = [['File', 'Preferences'], ['RE Tools', 'Flow View'], ['RE Tools', 'Frame Data Analysis'],
+  ['RE Tools', 'Range State'], ['RE Tools', 'Capture Bisector'], ['RE Tools', 'DBC Comparison']];
+
+for (const theme of ['light', 'dark']) {
+  test(`M1/M2 ${theme}: at 1280x800 seven tabs shrink before the bar scrolls; the painted current tab is the shown one`, async ({ app, page }) => {
+    test.setTimeout(120_000);
+    await app.open();
+    await app.setTheme(theme);
+    for (const [top, item] of SEVEN) {
+      await app.menu(top, item);
+      await page.waitForTimeout(500);
+      await app.mainScreen();   // the menus are on the main window's row; every tool opens from there
+      await page.evaluate(() => window.webSavvyCAN.selectTab(window.webSavvyCAN.tabs().tabs.length - 1));
+      await page.waitForTimeout(200);
+      const s = await expectAllFit(page, `after ${item}`);
+      expect(await paintedCurrent(page), `after ${item}: the painted current tab`).toEqual([s.current]);
+    }
+    let s = await tabs(page);
+    expect(s.tabs.map((t) => t.title)).toEqual(['Frames', 'Preferences', 'Flow View', 'Frame Data Analysis', 'Range State',
+      'Capture Bisector', 'DBC Comparison']);
+    await page.screenshot({ path: join(RESULTS, 'tabs', `${theme}-seven-1280.png`) });
+    // the page's texts take room and give it back (the website's bar): the tabs follow, nothing stays scrolled away
+    for (const reserve of [450, 120, 0]) {
+      await page.evaluate((r) => window.savvycanTopBar.setReserve(r), reserve);
+      await page.waitForTimeout(200);
+      s = await tabs(page);
+      expect(s.barLeft + s.barWidth, `reserve ${reserve}: the bar before the page's texts`).toBeLessThanOrEqual(1280 - reserve);
+      if (reserve === 0) await expectAllFit(page, `reserve back to 0`);
+      expect(await paintedCurrent(page), `reserve ${reserve}: the painted current tab`).toEqual([s.current]);
+    }
+    // real clicks on tabs after the reflows: the painted tab follows
+    for (const i of [2, 5, 1, 6]) {
+      await clickTab(page, i);
+      expect((await tabs(page)).current).toBe(i);
+      expect(await paintedCurrent(page), `clicked tab ${i}: painted`).toEqual([i]);
+    }
+  });
+}
+
+test('M10: twelve tool tabs: at least 84 px, icons, the tab list reaches every tab; keyboard and middle click', async ({ app, page }) => {
+  test.setTimeout(120_000);
+  await app.open();
+  for (const [top, item] of SEVEN) { await app.menu(top, item); await page.waitForTimeout(300); await app.mainScreen(); }
+  for (const [top, item] of [['RE Tools', 'Sniffer'], ['RE Tools', 'Temporal Graph'], ['RE Tools', 'Single/Multi State'],
+    ['RE Tools', 'File Comparison'], ['RE Tools', 'Frame Search'], ['File', 'DBC File Manager']]) {
+    await app.menu(top, item); await page.waitForTimeout(300); await app.mainScreen();
+  }
+  let s = await tabs(page);
+  expect(s.tabs.length, 'twelve tools and the main screen').toBe(13);
+  for (const t of s.tabs.slice(1)) expect(t.width, `"${t.title}" at least 84 px`).toBeGreaterThanOrEqual(84);
+  expect(s.tabs.map((t) => t.title)).toContain('Single/Multi State');
+  expect(s.tabs.map((t) => t.title)).toContain('File Comparison');
+  await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-1280.png') });
+  // the tab list: a real click on its button, a tab picked from it
+  expect(s.listButton.visible, 'the tab list button').toBe(true);
+  await page.mouse.click(s.listButton.x + s.listButton.width / 2, s.listButton.y + s.listButton.height / 2);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-list.png') });
+  await app.click('menuitem', 'Range State');
+  await page.waitForTimeout(300);
+  s = await tabs(page);
+  expect(s.tabs[s.current].title, 'picked from the list').toBe('Range State');
+  expect(s.tabs[s.current].visible, 'and in view').toBe(true);
+  // Alt+Shift+Right / Left switch tabs (Chrome keeps Ctrl+Tab and Ctrl+PageUp/Down)
+  const at = s.current;
+  await page.keyboard.press('Alt+Shift+ArrowRight');
+  await page.waitForTimeout(300);
+  expect((await tabs(page)).current).toBe(at + 1);
+  await page.keyboard.press('Alt+Shift+ArrowLeft');
+  await page.keyboard.press('Alt+Shift+ArrowLeft');
+  await page.waitForTimeout(300);
+  expect((await tabs(page)).current).toBe(at - 1);
+  // a middle click closes a tab (as Chrome)
+  s = await tabs(page);
+  const t = s.tabs[2];
+  await page.mouse.click(t.x + 20, t.y + t.height / 2, { button: 'middle' });
+  await page.waitForTimeout(400);
+  expect((await tabs(page)).tabs.length, 'middle click closed it').toBe(12);
+});
+
+for (const vp of [{ width: 390, height: 844 }, { width: 768, height: 1024 }]) {
+  test.describe(`M11 narrow ${vp.width}`, () => {
+    test.use({ viewport: vp });
+    test(`M11: ${vp.width} px: the page says it is a desktop tool; the current tab is always in view`, async ({ app, page }) => {
+      test.setTimeout(120_000);
+      await app.open();
+      let s = await tabs(page);
+      expect(s.narrowNotice, 'the desktop-tool notice').toBe(true);
+      for (const [top, item] of [['RE Tools', 'Sniffer'], ['RE Tools', 'Flow View'], ['Connection', 'Open Connection Window']]) {
+        await app.menu(top, item);
+        await page.waitForTimeout(500);
+        s = await tabs(page);
+        expect(s.tabs[s.current].visible, `${item}: its tab in view`).toBe(true);
+        expect(s.tabs[s.current].x + s.tabs[s.current].width, `${item}: inside the page`).toBeLessThanOrEqual(vp.width);
+        await app.mainScreen();
+      }
+      await page.screenshot({ path: join(RESULTS, 'tabs', `narrow-${vp.width}.png`) });
+    });
+  });
+}

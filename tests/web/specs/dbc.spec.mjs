@@ -77,8 +77,13 @@ async function captureSave(page, action) {
 }
 /** File > DBC File Manager > Load with `text` picked as `name`; waits until it is loaded. */
 async function graphMenu(page, top, item) {
-  await page.getByRole('menuitem', { name: new RegExp(`^${top}$`) }).last().click({ force: true });
-  await page.getByRole('menuitem', { name: new RegExp(`^${item}$`) }).last().click({ force: true });
+  // the graphing window has no menu bar in the browser (owner 2026-11-01): its Graph / View / Legend entries are in
+  // the plot's right-click menu, grouped under those names (`top` is the group, kept for reading)
+  void top;
+  const vp = page.viewportSize();
+  await page.mouse.click(vp.width / 2, vp.height / 2, { button: 'right' });
+  await page.waitForTimeout(300);
+  await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).last().click({ force: true });
 }
 // ---------------------------------------------------------------- the tests
 test('DBC File Manager loads the DBC; Interpret Frames decodes classic and FD frames exactly; Save Decoded Frames', async ({ app, page }) => {

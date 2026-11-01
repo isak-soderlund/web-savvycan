@@ -249,6 +249,15 @@ void GraphingWindow::updatedFrames(int numFrames)
             }
             if (appendedToGraph)
             {
+                // web-savvycan (usability study M4): the dummy point at time 0 goes when the real frames come (Reset
+                // View then started at 0, a long empty stretch before the data)
+                if (graphParams[j].placeholder)
+                {
+                    graphParams[j].placeholder = false;
+                    graphParams[j].ref->data()->clear();
+                    graphParams[j].samples = 0;
+                    needScaleSetup = true;
+                }
                 graphParams[j].ref->addData(x, y);
                 boundGraph(graphParams[j]); // web-savvycan: amortised O(new points); see boundGraph()
                 needReplot = true;
@@ -272,13 +281,22 @@ void GraphingWindow::updatedFrames(int numFrames)
                 double size = range.size();
                 // web-savvycan: the newest point of any graph, not only of the last one (G9); the data is sorted
                 double end = -std::numeric_limits<double>::infinity();
+                double start = std::numeric_limits<double>::infinity();
                 for (int g = 0; g < ui->graphingView->graphCount(); g++)
                 {
                     const QSharedPointer<QCPGraphDataContainer> data = ui->graphingView->graph(g)->data();
-                    if (!data->isEmpty()) end = qMax(end, (data->constEnd() - 1)->key);
+                    if (!data->isEmpty())
+                    {
+                        end = qMax(end, (data->constEnd() - 1)->key);
+                        start = qMin(start, data->constBegin()->key);
+                    }
                 }
                 if (std::isfinite(end))
                 {
+                    // web-savvycan (usability study M4): never narrower than the data, up to a second of it (a graph
+                    // made before its ID was on the bus took the first frame's few µs as its span, forever: a flat line)
+                    const double second = Utility::timeStyle == TS_MICROS ? 1000000.0 : 1.0;
+                    size = qMax(size, qMin(end - start, second));
                     ui->graphingView->xAxis->setRange(end - size, end);
                 }
                 // web-savvycan: the value axis grows to take in new values (never shrinks, so it doesn't jump);
@@ -523,6 +541,9 @@ bool GraphingWindow::eventFilter(QObject *obj, QEvent *event)
         case Qt::Key_Minus:
             zoomOut();
             break;
+        case Qt::Key_R: // web-savvycan: Reset View (as Temporal Graph's R)
+            resetView();
+            break;
         case Qt::Key_F1:
             HelpWindow::getRef()->showHelp("graphwindow.md");
             break;
@@ -758,7 +779,14 @@ void GraphingWindow::setupMenuBar()
     legendMenu->addAction(tr("Move to Bottom Right"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignBottom|Qt::AlignRight));
     legendMenu->addAction(tr("Move to Bottom Left"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignBottom|Qt::AlignLeft));
 
+#ifdef Q_OS_WASM
+    // web-savvycan (owner 2026-11-01): no menu bar in the browser, the graph gets its height: the plot's right-click
+    // menu has every entry of Graph, View and Legend (contextMenuRequest). The bar stays (hidden) for the entries'
+    // enabled/checked state, which the right-click menu copies.
+    menuBar->hide();
+#else
     ui->verticalLayout->insertWidget(0, menuBar, 0);
+#endif
     ui->verticalLayout->setStretchFactor(ui->graphingView, 1);
 }
 
@@ -767,6 +795,41 @@ void GraphingWindow::contextMenuRequest(QPoint pos)
   QMenu *menu = new QMenu(this);
   menu->setAttribute(Qt::WA_DeleteOnClose);
 
+#ifdef Q_OS_WASM
+  // web-savvycan: the menu bar's three menus, grouped as they were (the browser has no menu bar in this window)
+  {
+    const bool selected = ui->graphingView->selectedGraphs().size() > 0;
+    const bool any = ui->graphingView->graphCount() > 0;
+    menu->addSection(tr("Graph"));
+    menu->addAction(tr("Add New Graph"), this, SLOT(addNewGraph()));
+    menu->addAction(tr("Edit Selected Graph"), this, SLOT(editSelectedGraph()))->setEnabled(selected);
+    menu->addAction(tr("Remove Selected Graph"), this, SLOT(removeSelectedGraph()))->setEnabled(selected);
+    menu->addAction(tr("Remove All Graphs"), this, SLOT(removeAllGraphs()))->setEnabled(any);
+    menu->addSeparator();
+    menu->addAction(tr("Save Graph Image"), this, SLOT(saveGraphs()));
+    menu->addAction(tr("Save Graph Definitions"), this, SLOT(saveDefinitions()));
+    menu->addAction(tr("Load Graph Definitions"), this, SLOT(loadDefinitions()));
+    menu->addAction(tr("Save Spreadsheet"), this, SLOT(saveSpreadsheet()));
+    menu->addSection(tr("View"));
+    QAction *follow = menu->addAction(tr("Follow End of Graph"), this, SLOT(toggleFollowMode()));
+    follow->setCheckable(true);
+    follow->setChecked(followGraphEnd);
+    menu->addAction(tr("Reset View") + QStringLiteral("\tR"), this, SLOT(resetView()));
+    menu->addAction(tr("Rescale to Data"), this, SLOT(rescaleToData()))->setEnabled(any);
+    menu->addAction(tr("Zoom In") + QStringLiteral("\t+"), this, SLOT(zoomIn()));
+    menu->addAction(tr("Zoom Out") + QStringLiteral("\t-"), this, SLOT(zoomOut()));
+    QMenu *legend = menu->addMenu(tr("Legend"));
+    // over the legend: its entries first
+    if (ui->graphingView->legend->selectTest(pos, false) >= 0) menu->insertMenu(menu->actions().value(0), legend)->setText(tr("Legend"));
+    legend->addAction(tr("Move to Top Left"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignTop|Qt::AlignLeft));
+    legend->addAction(tr("Move to Top Center"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignTop|Qt::AlignHCenter));
+    legend->addAction(tr("Move to Top Right"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignTop|Qt::AlignRight));
+    legend->addAction(tr("Move to Bottom Right"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignBottom|Qt::AlignRight));
+    legend->addAction(tr("Move to Bottom Left"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignBottom|Qt::AlignLeft));
+    menu->popup(ui->graphingView->mapToGlobal(pos));
+    return;
+  }
+#endif
   if (ui->graphingView->legend->selectTest(pos, false) >= 0) // context menu on legend requested
   {
     menu->addAction(tr("Move to top left"), this, SLOT(moveLegend()))->setData((int)(Qt::AlignTop|Qt::AlignLeft));
@@ -1339,6 +1402,23 @@ void GraphingWindow::addNewGraph()
     showParamsDialog(-1);
 }
 
+bool GraphingWindow::addNewGraphPrefilled(GraphParams params)
+{
+    NewGraphDialog *thisDialog = new NewGraphDialog(DBCHandler::getReference(), this);
+    thisDialog->setFrames(modelFrames);
+    thisDialog->clearParams();
+    thisDialog->setParams(params);
+    const bool ok = thisDialog->exec() == QDialog::Accepted;
+    if (ok)
+    {
+        GraphParams made;
+        thisDialog->getParams(made);
+        createGraph(made);
+    }
+    delete thisDialog;
+    return ok;
+}
+
 void GraphingWindow::appendToGraph(GraphParams &params, CommFrame &frame, QVector<double> &x, QVector<double> &y)
 {
     params.strideSoFar++;
@@ -1650,7 +1730,9 @@ void GraphingWindow::createGraph(GraphParams &params, bool createGraphParam)
         dummy.setPayload(QByteArray(8, 0));
         dummy.setFrameType(CommFrame::CANDataFrame);
         addPoint(dummy);
+        params.placeholder = true;
     }
+    else params.placeholder = false;
     const int numEntries = int(points.size());
     params.samples = numEntries;
 

@@ -1,6 +1,9 @@
 #include "canconnectionmodel.h"
 #include "connections/canconnection.h"
 #include "connections/canconmanager.h"
+#ifdef Q_OS_WASM
+#include <QSerialPort>
+#endif
 
 CANConnectionModel::CANConnectionModel(QObject *parent)
     : QAbstractTableModel(parent)
@@ -103,7 +106,11 @@ QVariant CANConnectionModel::data(const QModelIndex &index, int role) const
                 else qDebug() << "Tried to show connection type but connection was nullptr";
                 break;
             case Column::Port:
+#ifdef Q_OS_WASM
+                if (conn_p) return WebSerialHub::displayName(conn_p->getPort());
+#else
                 if (conn_p) return conn_p->getPort();
+#endif
                 else qDebug() << "Tried to show connection port but connection was nullptr";
                 break;
             case Column::Subtype:

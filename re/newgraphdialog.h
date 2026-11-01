@@ -6,6 +6,7 @@
 #include "dbc/dbchandler.h"
 
 class QPushButton;
+class QScrollArea;
 
 namespace Ui {
 class NewGraphDialog;
@@ -43,6 +44,11 @@ private:
     bool eventFilter(QObject *obj, QEvent *event);
     void checkSignalAgreement();
     void fitGrid(int highestByte);
+#ifdef Q_OS_WASM
+    void compactLayout();
+    void fitGridToPage();
+    QScrollArea *scrollArea = nullptr;
+#endif
     static void setSwatchColor(QPushButton *swatch, const QColor &color);
 
     Ui::NewGraphDialog *ui;

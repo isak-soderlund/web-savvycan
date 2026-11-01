@@ -49,6 +49,15 @@ private slots:
 private:
     void performSearch();
     void updateNavigationState();
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M6): the matches listed in the tab itself (time, ID, length, data); a click selects
+    // the frame in the trace, a double click (or Show in Frames) goes to it on the Frames tab
+    void fillResults();
+    void showCurrentInFrames();
+    class QTableWidget *results = nullptr;
+    class QPushButton *btnShowInFrames = nullptr;
+    static constexpr int kMaxListed = 5000;
+#endif
     void fitGrid(int highestByte);
     void handleIdUpdate();
 
