@@ -47,6 +47,7 @@ public:
     //the below stuff is used for internal purposes only - code should be refactored so these can be private
     // web-savvycan: the points live only in the plot's own container (ref->data()); no copy here (G6). Bounded by
     // GraphingWindow::boundGraph(): [envelope of the older samples | the newest samples exactly].
+    bool placeholder = false; // web-savvycan (M4): its one point is SavvyCAN's dummy at time 0 (no frames yet)
     int envelopePoints;      // points at the start of ref->data() that are the envelope (2 per bucket)
     int bucketSamples;       // samples per envelope bucket (doubles whenever the envelope is halved)
     double samples;          // samples taken in since the graph was (re)made (the tests' check of the bound)
@@ -70,6 +71,9 @@ public:
 
 public slots:
     void createGraph(GraphParams &params, bool createGraphParam = true);
+    // web-savvycan (usability study M9): Add New Graph with these values filled in (the trace's right click on a frame
+    // without a DBC signal); false when the user cancelled it
+    bool addNewGraphPrefilled(GraphParams params);
 
 private slots:
     void titleDoubleClick(QMouseEvent *event, QCPTextElement *title);

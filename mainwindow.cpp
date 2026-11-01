@@ -25,6 +25,9 @@
 #include "showwindow.h"   // web-savvycan: a window from a menu to the front (its tab in the browser)
 
 #include <QBuffer>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QListWidget>
 #include <QClipboard>
 #include <QActionGroup>
 #include <QTimer>
@@ -241,6 +244,12 @@ MainWindow::MainWindow(QWidget *parent) :
 
     connect(ui->cbAutoScroll, &QAbstractButton::toggled, this, &MainWindow::interpretAutoScroll);
     connect(ui->cbInterpret, &QAbstractButton::toggled, this, &MainWindow::interpretToggled);
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study m3): Interpret Frames as it was (it was stored, never read back: unticked after a
+    // reload with the DBC still loaded)
+    if (QSettings().value("Main/Interpret", false).toBool() && Features::on(Features::Feature::DBC))
+        ui->cbInterpret->setChecked(true);
+#endif
     connect(ui->cbOverwrite, &QAbstractButton::toggled, this, &MainWindow::overwriteToggled);
     connect(ui->cbChangingOnly, &QAbstractButton::toggled, this, &MainWindow::changingOnlyToggled);
     connect(ui->cbPersistentFilters, &QAbstractButton::toggled, this, &MainWindow::presistentFiltersToggled);
@@ -268,6 +277,9 @@ MainWindow::MainWindow(QWidget *parent) :
     }
 
     lbStatusConnected.setText(tr("Connected to 0 buses"));
+#ifdef Q_OS_WASM
+    lbStatusConnected.setText(tr("Not connected (Connection > Open Connection Window)"));
+#endif
     // web-savvycan: no "Press F1 on any screen for help" (owner 2026-10-29: the help pages aren't part of this build)
     updateFileStatus();
     //lbStatusDatabase.setText(tr("No DBC database loaded"));
@@ -277,6 +289,18 @@ MainWindow::MainWindow(QWidget *parent) :
     lbStatusDropped.setToolTip(tr("Frames received from the device but discarded because the trace fell behind. "
                                   "Reset by Clear Frames."));
     ui->statusBar->insertWidget(2, &lbStatusDropped, 0);
+    lbStatusConnected.setObjectName(QStringLiteral("statusConnection"));
+    lbStatusFilename.setObjectName(QStringLiteral("statusFile"));
+    lbStatusDropped.setObjectName(QStringLiteral("statusDropped"));
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M7): logging shows in the status bar, which is under every tab
+    lbStatusLogging.setObjectName(QStringLiteral("statusLogging"));
+    lbStatusLogging.setStyleSheet(QStringLiteral("QLabel { background: #b00020; color: white; font-weight: bold; padding: 1px 8px; border-radius: 3px; }"));
+    lbStatusLogging.setToolTip(tr("Continuous logging: the log is downloaded when you stop it (File > Cease Continuous "
+                                  "Logging); it is lost if the tab crashes or is closed"));
+    ui->statusBar->insertWidget(0, &lbStatusLogging, 0);
+    lbStatusLogging.hide();
+#endif
     updateDroppedStatus();
     //ui->statusBar->addWidget(&lbStatusDatabase);
     ui->lblRemoteConn->setVisible(false);
@@ -356,6 +380,10 @@ MainWindow::MainWindow(QWidget *parent) :
 
     //connect(CANConManager::getInstance(), CANConManager::connectionStatusUpdated, this, MainWindow::connectionStatusUpdated);
     connect(CANConManager::getInstance(), SIGNAL(connectionStatusUpdated(int)), this, SLOT(connectionStatusUpdated(int)));
+#ifdef Q_OS_WASM
+    // a device plugged in or out: the status bar says so (usability study M3)
+    connect(WebSerialHub::instance(), &WebSerialHub::portsChanged, this, [this] { connectionStatusUpdated(-1); });
+#endif
 
     //Automatically create the connection window so it can be updated even if we never opened it.
     connectionWindow = new ConnectionWindow();
@@ -474,6 +502,26 @@ void MainWindow::applyFeatures()
     // Non-modal windows open as tabs of this window (owner 2026-10-30): a page has no window manager, and a floating
     // window got buried behind this one, which fills the page.
     WindowTabs::install(this);
+    // The right panel in a scroll area with real minimum heights (usability study M7): at 800 px high or 125 % zoom its
+    // filter lists overlapped the buttons and labels, and the LOGGING text showed 1.5 of its 4 lines (never "lost if
+    // the tab crashes"). Now nothing is squeezed below its size: the panel scrolls instead.
+    {
+        const int at = ui->splitterMain->indexOf(ui->rightPanelWidget);
+        auto *scroll = new QScrollArea;
+        scroll->setObjectName(QStringLiteral("rightPanelScroll"));
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        ui->splitterMain->insertWidget(at, scroll);
+        scroll->setWidget(ui->rightPanelWidget);
+        scroll->setMinimumWidth(ui->rightPanelWidget->minimumWidth() + scroll->verticalScrollBar()->sizeHint().width());
+        const int row = ui->listBusFilters->fontMetrics().height() + 8;
+        for (QListWidget *l : {ui->listBusFilters, ui->listDirFilters, ui->listLengthFilters, ui->listTypeFilters})
+            l->setMinimumHeight(qMax(l->minimumHeight(), row + 4));
+        ui->listFilters->setMinimumHeight(qMax(ui->listFilters->minimumHeight(), 4 * row));
+        ui->lblContMsg->setWordWrap(true);
+        ui->splitterMain->setStretchFactor(at, 0);
+    }
 #endif
 
     // The main window's own controls.
@@ -1221,15 +1269,73 @@ uint32_t MainWindow::getMessageIDFromPosition(QPoint pos)
 void MainWindow::setupAddToNewGraph()
 {
     if (!Features::on(Features::Feature::Graphs)) return; // web-savvycan: enabledfeatures.h
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M9): without a DBC signal under the click, Add New Graph opens with the frame's
+    // ID and the byte clicked; the new window only stays if a graph was added (it left an empty Graph tab and
+    // "Cannot find ID ... in DBC file(s)")
+    if (!dbcSignalAt(contextMenuPosition))
+    {
+        showGraphingWindow();
+        GraphingWindow *win = lastGraphingWindow;
+        if (win && !win->addNewGraphPrefilled(graphParamsAt(contextMenuPosition)) && win->graphs().isEmpty()) win->close();
+        return;
+    }
+#endif
     showGraphingWindow(); //creates a new window and sets it as latest
     setupSendToLatestGraphWindow(); //then call the other function to finish
 }
+
+#ifdef Q_OS_WASM
+// The DBC signal of the trace's line under pos (a decoded "Signal: value" line), or null
+DBC_SIGNAL *MainWindow::dbcSignalAt(QPoint pos)
+{
+    DBC_MESSAGE *msg = dbcHandler->findMessage(getMessageIDFromPosition(pos));
+    return msg ? msg->sigHandler->findSignalByName(getSignalNameFromPosition(pos)) : nullptr;
+}
+
+// A graph of the byte under pos in the trace's Data cell: its ID, the byte as 8 bits (Intel), named "0x1DA byte 3"
+GraphParams MainWindow::graphParamsAt(QPoint pos)
+{
+    GraphParams param;
+    param.ID = getMessageIDFromPosition(pos);
+    int byte = 0;
+    const QModelIndex idx = ui->canFramesView->indexAt(pos);
+    if (idx.isValid())
+    {
+        const QRect cell = ui->canFramesView->visualRect(idx);
+        const QFontMetrics fm(ui->canFramesView->font());
+        const QString first = idx.data().toString().section(QLatin1Char('\n'), 0, 0);
+        const int bytes = qMax(1, int(first.split(QLatin1Char(' '), Qt::SkipEmptyParts).size()));
+        byte = qBound(0, (pos.x() - cell.left() - 3) / qMax(1, fm.horizontalAdvance(QStringLiteral("00 "))), bytes - 1);
+    }
+    param.startBit = byte * 8;
+    param.numBits = 8;
+    param.intelFormat = true;
+    param.isSigned = false;
+    param.scale = 1;
+    param.bias = 0;
+    param.stride = 1;
+    param.graphName = QStringLiteral("0x%1 byte %2").arg(QString::number(param.ID, 16).toUpper()).arg(byte);
+    param.lineColor = GraphParams::randomLineColor();
+    param.lineWidth = 1;
+    param.fillColor = QColor(128, 128, 128, 0);
+    param.mask = 0xFFFFFFFFFFFFFFFFull;
+    return param;
+}
+#endif
 
 
 void MainWindow::setupSendToLatestGraphWindow()
 {
     if (!Features::on(Features::Feature::Graphs)) return; // web-savvycan: enabledfeatures.h
     if (!lastGraphingWindow) showGraphingWindow();
+#ifdef Q_OS_WASM
+    if (!dbcSignalAt(contextMenuPosition))   // as above: Add New Graph with the ID and the byte filled in (M9)
+    {
+        lastGraphingWindow->addNewGraphPrefilled(graphParamsAt(contextMenuPosition));
+        return;
+    }
+#endif
     GraphParams param;
     QString signalName = getSignalNameFromPosition(contextMenuPosition);
     param.ID = getMessageIDFromPosition(contextMenuPosition);
@@ -1563,6 +1669,10 @@ void MainWindow::tickGUIUpdate()
             framesPerSec = 0;
 
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
+        // web-savvycan (m1): the status bar's file text follows a live capture ("Live capture", not "No packets loaded")
+#ifdef Q_OS_WASM
+        updateFileStatus();   // cheap: the label is only set when its text changes
+#endif
         if (rxFrames > 0 && /*allowCapture && */ ui->cbAutoScroll->isChecked())
                 ui->canFramesView->scrollToBottom();
         ui->lbFPS->setText(QString::number(framesPerSec));
@@ -1585,6 +1695,7 @@ void MainWindow::tickGUIUpdate()
             {
 #ifdef Q_OS_WASM
                 ui->lblContMsg->setText(webLogLabel(!ui->lblContMsg->text().startsWith("LOGGING")));
+                updateLoggingStatus();
 #else
                 if (ui->lblContMsg->text().length() > 2)
                 {
@@ -1656,6 +1767,7 @@ void MainWindow::clearFrames()
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     bDirty = false;
     loadedFileName = "";
+    liveFramesShown = false;
     updateFileStatus();
     emit framesUpdated(-1);
 }
@@ -1730,6 +1842,7 @@ void MainWindow::handleLoadFile()
         model->clearFrames();
         model->insertFrames(tempFrames);
         loadedFileName = filename;
+        liveFramesShown = false;
         model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
@@ -1789,6 +1902,7 @@ void MainWindow::loadBrowserFile(const QString &name, const QByteArray &content)
     QFile::remove(path);
     if (loadedFileName == path) {
         loadedFileName = shown;
+        liveFramesShown = false;
         updateFileStatus();
     }
 }
@@ -1836,6 +1950,7 @@ bool MainWindow::loadNativeCSVData(const QString &fileName, QByteArrayView data)
     model->insertFrames(staged);
     progress.cancel();
     loadedFileName = fileName;
+    liveFramesShown = false;
     model->recalcOverwrite();
     ui->lbNumFrames->setText(QString::number(model->rowCount()));
     if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
@@ -1881,6 +1996,7 @@ void MainWindow::handleDroppedFile(const QString &filename)
         model->clearFrames();
         model->insertFrames(loadedFrames);
         loadedFileName = filename;
+        liveFramesShown = false;
         model->recalcOverwrite();
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         if (ui->cbAutoScroll->isChecked()) ui->canFramesView->scrollToBottom();
@@ -1899,6 +2015,7 @@ void MainWindow::handleSaveFile()
     if (FrameFileIO::saveFrameFile(filename, &snapshot))
     {
         loadedFileName = filename;
+        liveFramesShown = false;
         updateFileStatus();
     }
 }
@@ -1912,6 +2029,7 @@ void MainWindow::handleContinousLogging()
     if (continuousLogging && !continuousLoggingUseFilter)
     {
         continuousLogging = false;
+        updateLoggingStatus();
         ui->actionSave_Continuous_Logfile->setText(tr("Start Continuous Logging"));
         ui->lblContMsg->setText("");
         FrameFileIO::closeContinuousNative();
@@ -1923,6 +2041,7 @@ void MainWindow::handleContinousLogging()
     {
         FrameFileIO::closeContinuousNative();
         continuousLogging = false;
+        updateLoggingStatus();
         ui->actionSave_Continuous_Filtered_Logfile->setText(tr("Start Continuous Logging (Filtered)"));
         ui->lblContMsg->setText("");
     }
@@ -1933,6 +2052,7 @@ void MainWindow::handleContinousLogging()
 
     continuousLoggingUseFilter = false;
     continuousLogging = true;
+    updateLoggingStatus();
     ui->actionSave_Continuous_Logfile->setText(tr("Cease Continuous Logging"));
 }
 
@@ -1945,6 +2065,7 @@ void MainWindow::handleContinousLoggingFiltered()
     if (continuousLogging && continuousLoggingUseFilter)
     {
         continuousLogging = false;
+        updateLoggingStatus();
         ui->actionSave_Continuous_Filtered_Logfile->setText(tr("Start Continuous Logging (Filtered)"));
         ui->lblContMsg->setText("");
         FrameFileIO::closeContinuousNative();
@@ -1956,6 +2077,7 @@ void MainWindow::handleContinousLoggingFiltered()
     {
         FrameFileIO::closeContinuousNative();
         continuousLogging = false;
+        updateLoggingStatus();
         ui->actionSave_Continuous_Logfile->setText(tr("Start Continuous Logging"));
         ui->lblContMsg->setText("");
     }
@@ -1966,6 +2088,7 @@ void MainWindow::handleContinousLoggingFiltered()
 
     continuousLoggingUseFilter = true;
     continuousLogging = true;
+    updateLoggingStatus();
     ui->actionSave_Continuous_Filtered_Logfile->setText(tr("Cease Continuous Logging (Filtered)"));
 }
 
@@ -1999,6 +2122,24 @@ bool MainWindow::askWebLogName()
 }
 #endif
 
+//The status bar's logging sign (every tab shows it): size and frames, not saved until stopped.
+void MainWindow::updateLoggingStatus()
+{
+#ifdef Q_OS_WASM
+    // the right panel's LOGGING text: all its lines while logging (updateLoggingStatus runs on start and stop)
+    ui->lblContMsg->setMinimumHeight(continuousLogging ? 4 * ui->lblContMsg->fontMetrics().lineSpacing() + 6 : 0);
+    if (!continuousLogging) { lbStatusLogging.hide(); return; }
+    // the right panel's LOGGING text readable in both themes (pure red on light grey was 3.5:1)
+    QPalette pal = ui->lblContMsg->palette();
+    pal.setColor(QPalette::WindowText, Theme::isDark() ? QColor(0xff, 0x78, 0x78) : QColor(0xb0, 0x00, 0x00));
+    ui->lblContMsg->setPalette(pal);
+    const qint64 bytes = WebDiskLog::bytesWritten();
+    const QString size = bytes < 10 * 1024 * 1024 ? tr("%1 kB").arg(bytes / 1024) : tr("%1 MB").arg(bytes / (1024 * 1024));
+    lbStatusLogging.setText(tr("\u25CF LOGGING %1, %2 frames: not saved until you stop it").arg(size).arg(WebDiskLog::framesWritten()));
+    lbStatusLogging.show();
+#endif
+}
+
 void MainWindow::handleSaveFilteredFile()
 {
     QString filename;
@@ -2007,6 +2148,7 @@ void MainWindow::handleSaveFilteredFile()
     if (FrameFileIO::saveFrameFile(filename, &snapshot))
     {
         loadedFileName = filename;
+        liveFramesShown = false;
         updateFileStatus();
     }
 }
@@ -2380,7 +2522,35 @@ void MainWindow::toggleCapture()
 
 void MainWindow::connectionStatusUpdated(int conns)
 {
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study M3): the status bar says what the connection is doing, also while the device is
+    // unplugged (it said only "Connected to 0 buses"), and the device by name.
+    const QList<CANConnection *> &list = CANConManager::getInstance()->getConnections();
+    QStringList available;
+    for (const QSerialPortInfo &info : QSerialPortInfo::availablePorts()) available << info.portName();
+    conns = 0;
+    QString unplugged, connecting;
+    for (CANConnection *c : list)
+    {
+        if (c->getStatus() == CANCon::CONNECTED) conns += c->getNumBuses();
+        else if (!available.contains(c->getPort())) unplugged = WebSerialHub::displayName(c->getPort());
+        else connecting = WebSerialHub::displayName(c->getPort());
+    }
+    QString text, style;
+    if (!unplugged.isEmpty())
+    {
+        text = tr("%1 unplugged: waiting for it to be plugged in again...").arg(unplugged);
+        style = QStringLiteral("color: #c25e00; font-weight: bold;");
+    }
+    else if (conns == 0 && !connecting.isEmpty()) text = tr("Connecting to %1...").arg(connecting);
+    else if (list.isEmpty()) text = tr("Not connected (Connection > Open Connection Window)");
+    else text = conns == 1 ? tr("Connected to 1 bus") : tr("Connected to %1 buses").arg(conns);
+    lbStatusConnected.setText(text);
+    lbStatusConnected.setStyleSheet(style);
+    updateFileStatus();
+#else
     lbStatusConnected.setText(tr("Connected to ") + QString::number(conns) + tr(" buses"));
+#endif
 }
 
 void MainWindow::updateFileStatus()
@@ -2388,7 +2558,14 @@ void MainWindow::updateFileStatus()
     QString output;
     if (model->rowCount() == 0)
     {
+#ifdef Q_OS_WASM
+        // web-savvycan (usability study m1): not "No packets loaded" while a device is connected
+        bool live = false;
+        for (CANConnection *c : CANConManager::getInstance()->getConnections()) live |= c->getStatus() == CANCon::CONNECTED;
+        output = live ? tr("Waiting for frames") : tr("No packets loaded");
+#else
         output = tr("No packets loaded");
+#endif
     }
     else
     {
@@ -2398,15 +2575,24 @@ void MainWindow::updateFileStatus()
         }
         else
         {
+#ifdef Q_OS_WASM
+            // frames without a loaded file came from the device
+            output = CANConManager::getInstance()->getConnections().isEmpty() && !liveFramesShown ? tr("No file loaded") : tr("Live capture");
+#else
             output = tr("No file loaded");
+#endif
         }
 
         if (bDirty)
         {
+#ifdef Q_OS_WASM
+            // web-savvycan (m1): no "(X)": it said nothing to a user (and showed right after a load)
+#else
             output += " (X)";
+#endif
         }
     }
-    lbStatusFilename.setText(output);
+    if (lbStatusFilename.text() != output) lbStatusFilename.setText(output);
 }
 
 CommFrameModel* MainWindow::getCommFrameModel()
@@ -2709,14 +2895,14 @@ void MainWindow::showFlowViewWindow()
             flowViewWindow = new FlowViewWindow(model->getListReference());
         else
             flowViewWindow = new FlowViewWindow(model->getFilteredListReference());
-        connect(flowViewWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), this, SLOT(gotCenterTimeID(int32_t,double)));
-        connect(this, SIGNAL(sendCenterTimeID(uint32_t,double)), flowViewWindow, SLOT(gotCenterTimeID(int32_t,double)));
+        connect(flowViewWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), this, SLOT(gotCenterTimeID(uint32_t,double)));
+        connect(this, SIGNAL(sendCenterTimeID(uint32_t,double)), flowViewWindow, SLOT(gotCenterTimeID(uint32_t,double)));
     }
 
     if (lastGraphingWindow)
     {
-        connect(lastGraphingWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), flowViewWindow, SLOT(gotCenterTimeID(int32_t,double)));
-        connect(flowViewWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), lastGraphingWindow, SLOT(gotCenterTimeID(int32_t,double)));
+        connect(lastGraphingWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), flowViewWindow, SLOT(gotCenterTimeID(uint32_t,double)));
+        connect(flowViewWindow, SIGNAL(sendCenterTimeID(uint32_t,double)), lastGraphingWindow, SLOT(gotCenterTimeID(uint32_t,double)));
     }
 
     showWindow(flowViewWindow);

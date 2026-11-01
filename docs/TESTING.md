@@ -43,17 +43,22 @@ second line `dirty` means uncommitted changes were in it).
 1. **Start.** The page loads (a few seconds: ~9 MB). SavvyCAN's main window: File, RE Tools, Connection, Help;
    only the switched-on stages' entries are there (RESOLVE.md `enabledfeatures.h`).
 2. **Connect over GVRET.** Connection > Open Connection Window > Add New Device Connection > **Serial Connection
-   (GVRET)** > **Choose device...** > pick *resolve-can-1* in Chrome's list > Connect > **Create New Connection**.
-   - The list shows GVRET / WebSerial ... / Connected after ~3-4 s (SavvyCAN's ESP32 start: DTR/RTS low, 3 s wait,
-     then the GVRET handshake and its validation polls).
-   - **Bus Details**: Speed **500000**, tick **Enable Bus**, **Enable CAN FD** as your bus is (with CAN FD:
-     **CAN FD Data Rate**, e.g. 2000000), then **Save Bus Settings**.
+   (GVRET)** > **Choose device...** > pick *resolve-can-1* in Chrome's list > Connect > set **CAN Bus Speed** (500000),
+   **CAN-FD** as your bus is (with CAN FD: **CAN-FD data rate**, e.g. 2000000) > **Create New Connection**.
+   - The list shows GVRET / resolve-can-1 / Connected after ~3-4 s (SavvyCAN's ESP32 start: DTR/RTS low, 3 s wait,
+     then the GVRET handshake and its validation polls), and the bus is enabled with the speed chosen: frames come
+     without anything else (since 2026-11-01; before, Enable Bus + Save Bus Settings were needed).
+   - **Bus Details** show the bus as the device has it (greyed out, "(waiting for the device...)", until it has
+     answered). Changing it there with **Save Bus Settings** still works as in SavvyCAN.
    - Close the connection tab (the × on its tab); the connection stays up. (In the browser every non-modal window is a
      tab in the menu bar row since 2026-10-30; the first tab, Frames, is the main screen.)
 3. **Frames.** With the peer sending: frames appear in the trace, *Total Frames Captured* and *Frames Per Second*
    count up; *Dropped: 0* at the bottom right stays 0 (it counts frames the app had to drop on an overloaded bus). Check a few IDs and data bytes against what the peer sends (and with CAN FD: lengths over 8, BRS).
    Tick **Auto Scroll Window** to follow the newest.
-4. **Logging.** File > **Start Continuous Logging**: logging starts at once, the LOGGING label shows size and frames.
+4. **Logging.** File > **Start Continuous Logging**: logging starts at once, the LOGGING label shows size and frames
+   (and the status bar a red "● LOGGING ..." on every tab).
+   - File > **Save Log File** (any time, not only while logging): pick a format (GVRET CSV first; Enter), Chrome saves
+     or downloads `SavvyCAN_<time>.csv` with the whole trace; Save Filtered Log File the filtered trace.
    Let it run (a minute, or a drive), then File > **Cease Continuous Logging**: Chrome downloads one file,
    `SavvyCAN_YYYY-MM-DD_HH-MM-SS.csv` (the start time) into your downloads folder.
    - Check: the row count is the frame count the label showed; the file loads in the desktop SavvyCAN (File > Load
@@ -63,9 +68,10 @@ second line `dirty` means uncommitted changes were in it).
    - Closing the tab while logging asks first; a crash or a closed tab loses the log (accepted for the MVP).
 5. **Theme.** File > **Preferences** > Theme: **Dark**: the whole window goes dark (trace rows too). Reload the page
    (Cmd-R / F5): still dark. **Light**, then **Follow system** (then it follows the OS setting).
-6. **Unplug.** While connected and receiving, pull rc1's USB cable: the connection shows as disconnected, the page
-   keeps working (no error page, no freeze). Plug it back in: it connects again by itself (auto-connect, step 9), or
-   Add New Device Connection again (rc1 is listed without the chooser now) and Create New Connection: frames come again.
+6. **Unplug.** While connected and receiving, pull rc1's USB cable: the status bar says "resolve-can-1 unplugged:
+   waiting for it to be plugged in again...", the page keeps working (no error page, no freeze). Plug it back in: it
+   connects again by itself within a few seconds, the bus as it was, frames come again (no clicks). Also try
+   Connection > Open Connection Window > **Reset Selected Device**: the row stays selected, the bus comes back enabled.
 7. **Returning visit.** Close the tab, open the page again: the theme is kept, and the page connects to rc1 by itself
    (step 9; Chrome remembers the permission).
 8. **Optional: LAWICEL.** Same as 2 with **LAWICEL / SLCAN Serial**: set CAN Bus Speed (and CAN-FD, its data rate)
@@ -76,10 +82,13 @@ second line `dirty` means uncommitted changes were in it).
    shows it). Also with LAWICEL. File > Preferences > **Connect to the last device when the page opens** off, reload:
    not connected; on again, reload: connects. rc1 unplugged while the page opens: nothing happens, no error; plugged in
    later: it connects when you reload.
-10. **Graphs.** With frames coming: right-click a row of the trace > **Add to graph** (or RE Tools > New Graphing
-    Window > Graph > **Add New Graph**: ID, start bit, length; the bit grid shows 64 bytes for an FD ID). The graph
-    grows and its right edge follows the newest value (View > Follow End of Graph in the graph window, on by default);
-    zoom with the mouse wheel, drag to pan; R or View > Reset View shows the whole session. Try a byte past byte 8 of an
+10. **Graphs.** With frames coming: right-click a byte in the Data column of the trace > **Add to a new graphing
+    window**: without a DBC, Add New Graph opens with that ID and byte filled in (Enter adds it). Or RE Tools > New
+    Graphing Window, right-click the plot > **Add New Graph**: ID, start bit, length; the bit grid shows 64 bytes for an
+    FD ID. The dialog fits the window (also on a laptop; its Cancel and Add this graph always at the bottom) and stays in
+    front when you click beside it. The graph grows and its right edge follows the newest value (right-click > Follow
+    End of Graph, on by default; the graph window has no menu bar in the browser: everything is in the right-click
+    menu); zoom with the mouse wheel, drag to pan; R or right-click > Reset View shows the whole session. Try a byte past byte 8 of an
     FD frame. Leave a graph running a long time (an hour): the page stays smooth and its memory doesn't keep growing
     (Chrome's Task Manager, Shift-Esc). Dark theme: lines and axes readable.
 11. **Loading a log file.** File > **Load Log File**: Chrome's file picker; pick a log you saved in step 4 (or one from
@@ -105,7 +114,7 @@ second line `dirty` means uncommitted changes were in it).
     a message (length up to 64, CAN FD, BRS) and a signal (the bit grid; 64 bytes for an FD message). Change a signal,
     **Save** in the File Manager: a download of the DBC; load it in the desktop SavvyCAN (or Load it back here): the
     change is in it.
-17. **Signals by name.** RE Tools > New Graphing Window > Graph > **Add New Graph** > Graph a DBC Signal: node,
+17. **Signals by name.** RE Tools > New Graphing Window > right-click the plot > **Add New Graph** > Graph a DBC Signal: node,
     message, signal, **Copy Signal Parameters**, Add this graph: the graph shows the signal's values (as in the trace).
     Or right-click a `Signal: value` line of an expanded trace row > **Add to a new graphing window**. RE Tools >
     **Signal Viewer**: add a few signals: their values follow the bus live.
@@ -126,8 +135,9 @@ second line `dirty` means uncommitted changes were in it).
     whose start bit, size, factor or offset changed. **Save Details to File**: a download.
 22. **Frame Search.** RE Tools > **Frame Search** on a loaded log: ID (tick Enable), Frame Length, Direction, the bits
     (start bit, number of bits, Intel/signed, scale, bias; click the grid, which shows 64 bytes for FD), then *Specific
-    value* (decimal, `0x..` hex or `0b..` binary) or *Any change*, **Search**: "Match 1 of N" and that row selected in the
-    trace; **Next >** / **< Previous** step through. Try a byte past byte 8 of an FD frame. With a DBC loaded (step 15,
+    value* (decimal, `0x..` hex or `0b..` binary) or *Any change*, **Search**: "Match 1 of N", the matches listed in the
+    Frame Search tab (time, ID, data); **Next >** / **< Previous** step through; double-click a match (or **Show in
+    Frames**): the Frames tab with that row selected. Typing an ID ticks its Enable. Try a byte past byte 8 of an FD frame. With a DBC loaded (step 15,
     also while the window is open): *Search a DBC Signal*: node, message, signal, **Copy Signal Parameters** fills the
     ID and bits; a value typed as the signal shows it (e.g. a temperature in °C) finds its frames.
 23. **Sniffer.** On a live bus, RE Tools > **Sniffer**: one row per ID, bytes going up green, down red; IDs that stop
@@ -205,6 +215,9 @@ checked by it, so checked only by this test:
 - **Other browsers**: the app was only run in Chromium.
 
 ## Known issues (2026-10-29)
+
+- **Ctrl+W** closes the page, as in any web page: Chrome doesn't let a page keep it. Tabs: Alt+Shift+Left/Right switch,
+  Alt+Shift+W closes the tab in front, a middle click closes a tab.
 
 - With a **screen reader** (Qt's accessibility layer switched on), unplugging rc1 makes Qt 6.12 throw an error in its
   accessibility code and the window stops drawing; reload the page. Without a screen reader unplugging is fine.

@@ -7,6 +7,14 @@
 #include <QElapsedTimer>
 #include <cmath>
 #include <cstring>
+#ifdef Q_OS_WASM
+#include <QHeaderView>
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QVBoxLayout>
+#include "wasm/windowtabs.h"
+#endif
 
 SearchWindow::SearchWindow(const FrameListView *frames, DBCHandler *handler, QWidget *parent)
     : QDialog(parent)
@@ -52,6 +60,42 @@ SearchWindow::SearchWindow(const FrameListView *frames, DBCHandler *handler, QWi
     connect(ui->btnNext,   SIGNAL(clicked(bool)), this, SLOT(onNextClicked()));
     connect(ui->btnPrev,   SIGNAL(clicked(bool)), this, SLOT(onPreviousClicked()));
 
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study m5): typing an ID uses it (the separate "Enable" was easy to miss); clearing it
+    // searches every ID again
+    connect(ui->txtID, &QLineEdit::textEdited, this, [this](const QString &t) { ui->cbUseID->setChecked(!t.trimmed().isEmpty()); });
+    // M6: the matches in this tab (the trace with the selected match is under it, on the Frames tab)
+    if (auto *main = qobject_cast<QBoxLayout *>(layout()))
+    {
+        auto *head = new QHBoxLayout;
+        auto *title = new QLabel(tr("Matches (click: select in the trace; double click: show it in Frames):"));
+        head->addWidget(title, 1);
+        btnShowInFrames = new QPushButton(tr("Show in Frames"));
+        btnShowInFrames->setEnabled(false);
+        head->addWidget(btnShowInFrames);
+        main->addLayout(head);
+        results = new QTableWidget(0, 4);
+        results->setObjectName(QStringLiteral("searchResults"));
+        results->setHorizontalHeaderLabels({tr("Time"), tr("ID"), tr("Len"), tr("Data")});
+        results->horizontalHeader()->setStretchLastSection(true);
+        results->verticalHeader()->setDefaultSectionSize(20);
+        results->setSelectionBehavior(QAbstractItemView::SelectRows);
+        results->setSelectionMode(QAbstractItemView::SingleSelection);
+        results->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        // about six rows: the criteria and the bit grid above keep their room
+        results->setMinimumHeight(6 * 20 + 26);
+        results->setMaximumHeight(10 * 20 + 26);
+        main->addWidget(results, 0);
+        connect(results, &QTableWidget::currentCellChanged, this, [this](int row) {
+            if (row < 0 || row >= matchingIndices.size() || row == currentMatchIndex) return;
+            currentMatchIndex = row;
+            ui->lblMatchInfo->setText(QString("Match %1 of %2").arg(row + 1).arg(matchingIndices.size()));
+            emit jumpToFrameIndex(matchingIndices.at(row));
+        });
+        connect(results, &QTableWidget::cellDoubleClicked, this, [this](int) { showCurrentInFrames(); });
+        connect(btnShowInFrames, &QPushButton::clicked, this, &SearchWindow::showCurrentInFrames);
+    }
+#endif
     loadNodes();
     // web-savvycan: the window is kept once made; a DBC loaded or removed since must show in its signal boxes
     if (dbcHandler)
@@ -107,6 +151,9 @@ void SearchWindow::updatedFrames(int numFrames)
         matchingIndices.clear();
         currentMatchIndex = -1;
         ui->lblMatchInfo->setText("Frames updated – press Search again.");
+#ifdef Q_OS_WASM
+        fillResults();
+#endif
         updateNavigationState();
     }
 }
@@ -433,7 +480,45 @@ void SearchWindow::performSearch()
     }
 
     updateNavigationState();
+#ifdef Q_OS_WASM
+    fillResults();
+#endif
 }
+
+#ifdef Q_OS_WASM
+void SearchWindow::fillResults()
+{
+    if (!results) return;
+    const QSignalBlocker block(results);
+    results->clearContents();
+    const int n = int(qMin<qsizetype>(matchingIndices.size(), kMaxListed));
+    results->setRowCount(n);
+    for (int r = 0; r < n; r++)
+    {
+        const int idx = matchingIndices.at(r);
+        if (idx < 0 || idx >= modelFrames->size()) continue;
+        const CommFrame f = modelFrames->at(idx);
+        QString data;
+        const QByteArray p = f.payload();
+        for (int b = 0; b < p.size(); b++) data += QString::asprintf(b ? " %02X" : "%02X", uint8_t(p[b]));
+        results->setItem(r, 0, new QTableWidgetItem(QString::number(f.timeStamp().microSeconds())));
+        results->setItem(r, 1, new QTableWidgetItem(Utility::formatCANID(f.frameId(), f.hasExtendedFrameFormat())));
+        results->setItem(r, 2, new QTableWidgetItem(QString::number(p.size())));
+        results->setItem(r, 3, new QTableWidgetItem(data));
+    }
+    if (matchingIndices.size() > n)
+        ui->lblMatchInfo->setText(ui->lblMatchInfo->text() + tr(" (the first %1 listed)").arg(n));
+    if (currentMatchIndex >= 0 && currentMatchIndex < n) results->selectRow(currentMatchIndex);
+    btnShowInFrames->setEnabled(n > 0);
+}
+
+void SearchWindow::showCurrentInFrames()
+{
+    if (currentMatchIndex < 0 || currentMatchIndex >= matchingIndices.size()) return;
+    emit jumpToFrameIndex(matchingIndices.at(currentMatchIndex));
+    WindowTabs::selectTab(0);   // the main screen, its trace scrolled to the match and the row selected
+}
+#endif
 
 // ──────────────────────────────────────────────
 //  Navigation
@@ -445,6 +530,9 @@ void SearchWindow::onNextClicked()
     ui->lblMatchInfo->setText(
         QString("Match %1 of %2").arg(currentMatchIndex + 1).arg(matchingIndices.size()));
     emit jumpToFrameIndex(matchingIndices.at(currentMatchIndex));
+#ifdef Q_OS_WASM
+    if (results && currentMatchIndex < results->rowCount()) { const QSignalBlocker b(results); results->selectRow(currentMatchIndex); }
+#endif
 }
 
 void SearchWindow::onPreviousClicked()
@@ -454,6 +542,9 @@ void SearchWindow::onPreviousClicked()
     ui->lblMatchInfo->setText(
         QString("Match %1 of %2").arg(currentMatchIndex + 1).arg(matchingIndices.size()));
     emit jumpToFrameIndex(matchingIndices.at(currentMatchIndex));
+#ifdef Q_OS_WASM
+    if (results && currentMatchIndex < results->rowCount()) { const QSignalBlocker b(results); results->selectRow(currentMatchIndex); }
+#endif
 }
 
 void SearchWindow::updateNavigationState()

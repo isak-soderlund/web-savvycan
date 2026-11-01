@@ -149,6 +149,16 @@ public:
     static void deliverError(int handle, int serialPortError, const QString &message);
     static void deliverPortsChanged();
     static void deliverPortChosen(const QString &name, const QString &error);
+    // What the user sees for a port: rc1's ports as "resolve-can-1" ("resolve-can-1 #2"), others "Serial port #n" /
+    // "USB serial 1234:5678" (the name stays the port's identity in settings and code; usability study, polish).
+    static QString displayName(const QString &name)
+    {
+        static const QString rc1 = QStringLiteral("WebSerial 1209:0001");
+        if (name.startsWith(rc1, Qt::CaseInsensitive)) return QStringLiteral("resolve-can-1") + name.mid(rc1.size());
+        if (name.startsWith(QLatin1String("WebSerial #"))) return QStringLiteral("Serial port") + name.mid(9);
+        if (name.startsWith(QLatin1String("WebSerial "))) return QStringLiteral("USB serial ") + name.mid(10);
+        return name;
+    }
 
 signals:
     void portsChanged();

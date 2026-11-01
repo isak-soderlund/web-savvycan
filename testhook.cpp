@@ -14,6 +14,16 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QSettings>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QGroupBox>
+#include <QGuiApplication>
+#include <QLabel>
+#include <QMainWindow>
+#include <QPushButton>
+#include <QStatusBar>
+#include <QTableView>
+#include <QWindow>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -164,10 +174,144 @@ static QJsonObject graphDialogState()
         o.insert("gridWidth", grid->width());
         o.insert("gridHeight", grid->height());
     }
-    for (const char *name : {"txtID", "txtStartBit", "txtDataLen", "editFrameLen"})
+    for (const char *name : {"txtName", "txtID", "txtStartBit", "txtDataLen", "editFrameLen"})
         if (QLineEdit *e = d->findChild<QLineEdit *>(name)) o.insert(name, e->text());
+    // where it is on the page (its frame, title bar included) and its "Add this graph" button (usability study M5)
+    const QRect f = d->frameGeometry();
+    o.insert("x", f.x());
+    o.insert("y", f.y());
+    o.insert("width", f.width());
+    o.insert("height", f.height());
+    if (QPushButton *b = d->findChild<QPushButton *>("btnAddGraph")) {
+        const QRect r(b->mapToGlobal(QPoint(0, 0)), b->size());
+        o.insert("addButton", QJsonObject{{"x", r.x()}, {"y", r.y()}, {"width", r.width()}, {"height", r.height()},
+                                         {"visible", b->isVisible() && !b->visibleRegion().isEmpty()},
+                                         {"isDefault", b->isDefault()}});
+    }
     return o;
 }
+
+// ---- Usability study fixes (2026-11-01): the modal dialog in front, the connection window, the status bar.
+// webSavvyCAN.modal(): the modal dialog open now (class, title, its frame on the page, whether it has the focus and is
+// the window in front); connectionState(): the connection window's rows (type, the port as shown, status) and Bus
+// Details (enabled, title, speed, Enable Bus, CAN FD, data rate); statusBar(): the main window's status bar texts.
+static QJsonObject modalState()
+{
+    QJsonObject o;
+    QWidget *m = QApplication::activeModalWidget();
+    o.insert("open", m != nullptr);
+    if (!m) return o;
+    o.insert("class", QString::fromLatin1(m->metaObject()->className()));
+    o.insert("title", m->windowTitle());
+    const QRect f = m->frameGeometry();
+    o.insert("x", f.x());
+    o.insert("y", f.y());
+    o.insert("width", f.width());
+    o.insert("height", f.height());
+    o.insert("focused", QGuiApplication::focusWindow() && QGuiApplication::focusWindow() == m->windowHandle());
+    // in front: no other visible top-level window above it (Qt's list of top-levels is in stacking order in wasm)
+    const QWindowList all = QGuiApplication::topLevelWindows();
+    int idx = -1, top = -1;
+    for (int i = 0; i < all.size(); i++) {
+        if (!all[i]->isVisible()) continue;
+        if (all[i] == m->windowHandle()) idx = i;
+        top = i;
+    }
+    o.insert("stackIndex", idx);
+    o.insert("topIndex", top);
+    return o;
+}
+
+static QJsonObject connectionState()
+{
+    QJsonObject o;
+    QWidget *win = nullptr;
+    for (QWidget *w : WindowTabs::windows())
+        if (QString::fromLatin1(w->metaObject()->className()) == QLatin1String("ConnectionWindow")) win = w;
+    if (!win) return o;
+    o.insert("open", WindowTabs::isOpen(win));
+    QJsonArray rows;
+    if (auto *table = win->findChild<QTableView *>("tableConnections")) {
+        QAbstractItemModel *m = table->model();
+        for (int r = 0; m && r < m->rowCount(); r++) {
+            QJsonArray cells;
+            for (int c = 0; c < m->columnCount(); c++) cells.append(m->index(r, c).data().toString());
+            rows.append(cells);
+        }
+        o.insert("selectedRow", table->currentIndex().row());
+    }
+    o.insert("rows", rows);
+    QJsonObject bus;
+    if (auto *g = win->findChild<QGroupBox *>("groupBus")) {
+        bus.insert("enabled", g->isEnabled());
+        bus.insert("title", g->title());
+    }
+    if (auto *c = win->findChild<QComboBox *>("cbBusSpeed")) bus.insert("speed", c->currentText());
+    if (auto *c = win->findChild<QComboBox *>("cbDataRate")) bus.insert("dataRate", c->currentText());
+    if (auto *c = win->findChild<QCheckBox *>("ckEnable")) bus.insert("enableBus", c->isChecked());
+    if (auto *c = win->findChild<QCheckBox *>("canFDEnable")) bus.insert("canFd", c->isChecked());
+    if (auto *c = win->findChild<QCheckBox *>("ckListenOnly")) bus.insert("listenOnly", c->isChecked());
+    o.insert("bus", bus);
+    return o;
+}
+
+// The main screen's right panel (usability study M7): each widget's place in the window and, for a label, the height
+// its text needs (its lines at its width)
+static QJsonObject rightPanelState()
+{
+    QJsonObject o;
+    QJsonArray widgets;
+    QWidget *panel = MainWindow::getReference()->findChild<QWidget *>("rightPanelWidget");
+    if (!panel) return o;
+    for (QWidget *w : panel->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+        const QPoint p = w->mapTo(MainWindow::getReference(), QPoint(0, 0));
+        QJsonObject x{{"name", w->objectName()}, {"x", p.x()}, {"y", p.y()}, {"width", w->width()}, {"height", w->height()},
+                      {"visible", w->isVisible()}};
+        if (auto *l = qobject_cast<QLabel *>(w))
+            x.insert("textHeight", l->fontMetrics().boundingRect(QRect(0, 0, l->width(), 10000), Qt::TextWordWrap, l->text()).height());
+        widgets.append(x);
+    }
+    o.insert("widgets", widgets);
+    return o;
+}
+
+static QJsonArray statusBarTexts()
+{
+    QJsonArray out;
+    if (auto *mw = qobject_cast<QMainWindow *>(MainWindow::getReference()))
+        if (QStatusBar *sb = mw->statusBar())
+            for (QLabel *l : sb->findChildren<QLabel *>())
+                if (l->isVisible()) out.append(QJsonObject{{"name", l->objectName()}, {"text", l->text()}, {"style", l->styleSheet()}});
+    return out;
+}
+
+// The open modal dialog's combo box set to the entry starting with `text` (as typed into the closed box), e.g. Save Log
+// File's format list; 1 when found
+static int modalPick(const QString &text)
+{
+    QWidget *m = QApplication::activeModalWidget();
+    QComboBox *box = m ? m->findChild<QComboBox *>() : nullptr;
+    if (!box) return 0;
+    for (int i = 0; i < box->count(); i++)
+        if (box->itemText(i).startsWith(text, Qt::CaseInsensitive)) { box->setCurrentIndex(i); return 1; }
+    return 0;
+}
+
+EM_JS(void, wsc_modal_arg, (char *out, int n), { stringToUTF8(window.__wscModalArg || '', out, n); });
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE int wsc_modal_pick()
+{
+    char buf[256];
+    wsc_modal_arg(buf, sizeof buf);
+    return modalPick(QString::fromUtf8(buf));
+}
+EMSCRIPTEN_KEEPALIVE const char *wsc_modal() { return keep(QJsonDocument(modalState()).toJson(QJsonDocument::Compact)); }
+EMSCRIPTEN_KEEPALIVE const char *wsc_connection_state() { return keep(QJsonDocument(connectionState()).toJson(QJsonDocument::Compact)); }
+EMSCRIPTEN_KEEPALIVE const char *wsc_right_panel() { return keep(QJsonDocument(rightPanelState()).toJson(QJsonDocument::Compact)); }
+EMSCRIPTEN_KEEPALIVE const char *wsc_status_bar() { return keep(QJsonDocument(statusBarTexts()).toJson(QJsonDocument::Compact)); }
+}
+
 
 extern "C" {
 // A new graphing window with one graph, as RE Tools > New Graphing Window and its "Add New Graph"
@@ -253,6 +397,11 @@ EM_JS(void, wsc_install_hook, (), {
         setMaxFrames: (frames) => _wsc_set_max_frames(frames | 0),
         setTheme: (mode) => _wsc_set_theme({ system: 0, light: 1, dark: 2 }[mode] ?? 0),
         traceTail: (n) => JSON.parse(UTF8ToString(_wsc_trace_tail(n | 0))),
+        modal: () => JSON.parse(UTF8ToString(_wsc_modal())),
+        modalPick: (text) => { window.__wscModalArg = String(text); try { return _wsc_modal_pick() === 1; } finally { delete window.__wscModalArg; } },
+        connectionState: () => JSON.parse(UTF8ToString(_wsc_connection_state())),
+        statusBar: () => JSON.parse(UTF8ToString(_wsc_status_bar())),
+        rightPanel: () => JSON.parse(UTF8ToString(_wsc_right_panel())),
     };
 });
 

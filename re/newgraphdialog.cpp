@@ -7,6 +7,14 @@
 #include <QRandomGenerator>
 #include "utility.h"
 #include "helpwindow.h"
+#ifdef Q_OS_WASM
+#include <QDialogButtonBox>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QLabel>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#endif
 
 NewGraphDialog::NewGraphDialog(DBCHandler *handler, QWidget *parent) :
     QDialog(parent),
@@ -60,7 +68,155 @@ NewGraphDialog::NewGraphDialog(DBCHandler *handler, QWidget *parent) :
     loadNodes();
 
     installEventFilter(this);
+#ifdef Q_OS_WASM
+    compactLayout();
+#endif
 }
+
+#ifdef Q_OS_WASM
+// web-savvycan (usability study M5; owner 2026-11-01 on a MacBook: "the graph settings on my mac is too long"): the
+// same fields, laid out to fit a page down to ~600 px high: the bit grid on the left at a size that fits, beside it
+// the DBC signal picker and the bit fields in two columns, the line style in one row below, and the buttons pinned
+// at the bottom outside a scroll area (the rest scrolls when the page is smaller still). "Add this graph" is the
+// default button (Enter adds the graph); Cancel closes without one. The desktop keeps SavvyCAN's layout.
+void NewGraphDialog::compactLayout()
+{
+    delete layout();   // the .ui's layouts (the widgets stay, children of the dialog)
+    ui->line->hide();
+    ui->line_2->hide();
+
+    auto *content = new QWidget;
+    auto *grid = new QGridLayout(content);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(6);
+
+    // Name and ID across the top
+    auto *top = new QGridLayout;
+    top->addWidget(ui->label_12, 0, 0);
+    top->addWidget(ui->txtName, 0, 1);
+    top->addWidget(ui->label, 0, 2);
+    top->addWidget(ui->txtID, 0, 3);
+    top->setColumnStretch(1, 3);
+    top->setColumnStretch(3, 2);
+    grid->addLayout(top, 0, 0, 1, 2);
+
+    // left: the bit grid (click a bit: the start bit)
+    auto *left = new QVBoxLayout;
+    left->addWidget(ui->label_2);
+    left->addWidget(ui->gridData, 1);
+    left->addStretch(0);
+    grid->addLayout(left, 1, 0, 2, 1);
+
+    // right, top: Graph a DBC Signal
+    auto *dbc = new QGridLayout;
+    ui->label_11->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    dbc->addWidget(ui->label_11, 0, 0, 1, 2);
+    for (QLabel *l : {ui->label_19, ui->label_9, ui->label_10}) l->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    dbc->addWidget(ui->label_19, 1, 0);
+    dbc->addWidget(ui->cbNodes, 1, 1);
+    dbc->addWidget(ui->label_9, 2, 0);
+    dbc->addWidget(ui->cbMessages, 2, 1);
+    dbc->addWidget(ui->label_10, 3, 0);
+    dbc->addWidget(ui->cbSignals, 3, 1);
+    auto *copyRow = new QHBoxLayout;
+    copyRow->addWidget(ui->btnCopySignal);
+    copyRow->addWidget(ui->lblMsgStatus, 1);
+    dbc->addLayout(copyRow, 4, 0, 1, 2);
+    dbc->setColumnStretch(1, 1);
+    grid->addLayout(dbc, 1, 1);
+
+    // right, below: the bits, two columns of label + field
+    auto *bits = new QGridLayout;
+    bits->setHorizontalSpacing(8);
+    const QList<QPair<QWidget *, QWidget *>> fields = {
+        {ui->label_startbit, ui->txtStartBit}, {ui->label_14, ui->txtDataLen},
+        {ui->label_13, ui->cbIntel},          {ui->label_3, ui->cbSigned},
+        {ui->label_4, ui->txtMask},           {ui->label_5, ui->txtBias},
+        {ui->label_6, ui->txtScale},          {ui->label_7, ui->txtStride},
+        {ui->label_18, ui->editBus},          {ui->label_framelen, ui->editFrameLen}};
+    for (int i = 0; i < fields.size(); i++) {
+        bits->addWidget(fields[i].first, i / 2, (i % 2) * 2);
+        bits->addWidget(fields[i].second, i / 2, (i % 2) * 2 + 1);
+    }
+    bits->setColumnStretch(1, 1);
+    bits->setColumnStretch(3, 1);
+    grid->addLayout(bits, 2, 1);
+    grid->setRowStretch(3, 1);
+
+    // the line's style in one row
+    auto *style = new QHBoxLayout;
+    style->setSpacing(6);
+    for (QWidget *w : {static_cast<QWidget *>(ui->label_16), static_cast<QWidget *>(ui->cbOnlyPoints),
+                       static_cast<QWidget *>(ui->label_17), static_cast<QWidget *>(ui->coPointStyle),
+                       static_cast<QWidget *>(ui->label_15), static_cast<QWidget *>(ui->spinLineWidth),
+                       static_cast<QWidget *>(ui->label_8), static_cast<QWidget *>(ui->colorSwatch),
+                       static_cast<QWidget *>(ui->label55), static_cast<QWidget *>(ui->fillSwatch)})
+        style->addWidget(w);
+    style->addStretch(1);
+    grid->addLayout(style, 4, 0, 1, 2);
+    grid->setColumnStretch(1, 1);
+
+    auto *scroll = new QScrollArea;
+    scroll->setObjectName(QStringLiteral("graphSettingsScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(content);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    // pinned at the bottom
+    auto *cancel = new QPushButton(tr("Cancel"));
+    cancel->setAutoDefault(false);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    auto *buttons = new QHBoxLayout;
+    buttons->addStretch(1);
+    buttons->addWidget(cancel);
+    buttons->addWidget(ui->btnAddGraph);
+    for (QPushButton *b : findChildren<QPushButton *>()) b->setAutoDefault(false);
+    ui->btnAddGraph->setAutoDefault(true);
+    ui->btnAddGraph->setDefault(true);
+
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(10, 8, 10, 8);
+    outer->addWidget(scroll, 1);
+    outer->addLayout(buttons);
+    scrollArea = scroll;
+    fitGridToPage();
+}
+
+// The bit grid's cells as large as the page allows: 24 px at most, 14 at least (the grid's text is sized by them).
+void NewGraphDialog::fitGridToPage()
+{
+    const int bytes = ui->gridData->getBytesToDraw() > 0 ? ui->gridData->getBytesToDraw() : 8;
+    const int cols = bytes > 32 ? 32 : bytes > 8 ? 16 : 8;
+    const int rows = bytes > 16 ? 16 : 8;
+    const QWidget *top = window()->parentWidget() ? window()->parentWidget()->window() : nullptr;
+    const int pageH = top ? top->height() : 800;
+    // the rest of the dialog (top row, style row, buttons, title bar, margins) takes ~190 px
+    const int pageW = top ? top->width() : 1280;
+    // by height, and by width: the fields beside the grid keep ~520 px (a 64-byte grid has 32 columns)
+    const int cell = qBound(14, qMin((pageH - 190 - 30) / rows, (pageW - 520) / cols), 24);
+    ui->gridData->setMinimumSize(cols * cell + 20, rows * cell + 20);
+    ui->gridData->setMaximumHeight(rows * cell + 40);
+    // never larger than the page (a dialog wider than the page moved the whole page aside, its buttons out of reach)
+    setMaximumSize(qMax(300, pageW - 8), qMax(300, pageH - 8));
+    // the scroll area as large as its content up to the page (QScrollArea's own size hint stops at ~600 x 400)
+    if (scrollArea && scrollArea->widget()) {
+        scrollArea->widget()->adjustSize();
+        const QSize want = scrollArea->widget()->sizeHint();
+        scrollArea->setMinimumSize(qMin(want.width() + 4, pageW - 40), qMin(want.height() + 4, pageH - 130));
+    }
+    if (isVisible()) {   // grown or shrunk while open (a longer frame's grid): its size and place again, on the page
+        adjustSize();
+        if (top) {
+            const QRect f = frameGeometry();
+            const QPoint at(top->x() + qBound(0, f.x() - top->x(), qMax(0, top->width() - f.width())),
+                            top->y() + qBound(0, f.y() - top->y(), qMax(0, top->height() - f.height())));
+            if (at != f.topLeft()) move(pos() + (at - f.topLeft()));
+        }
+    }
+}
+#endif
 
 NewGraphDialog::~NewGraphDialog()
 {
@@ -74,6 +230,17 @@ void NewGraphDialog::showEvent(QShowEvent* event)
     if(shownFromPlotEdit == false)
         loadNodes();
     drawBitfield();
+#ifdef Q_OS_WASM
+    fitGridToPage();
+    adjustSize();   // as small as its content: the page's cap (windowtabs) and the scroll area do the rest
+    ui->txtName->setFocus(Qt::OtherFocusReason);   // typing goes to Name (not to a button: Space would press it)
+    // centred on the page again (Qt placed it for its size before adjustSize() made it smaller)
+    if (const QWidget *top = parentWidget() ? parentWidget()->window() : nullptr) {
+        const QRect f = frameGeometry();
+        const QPoint at(top->x() + (top->width() - f.width()) / 2, top->y() + qMax(0, (top->height() - f.height()) / 2));
+        move(pos() + (at - f.topLeft()));
+    }
+#endif
     qDebug() << "S" << ui->gridData->geometry();
 }
 
@@ -504,8 +671,12 @@ void NewGraphDialog::fitGrid(int highestByte)
     bytes = bytes <= 8 ? 8 : bytes <= 16 ? 16 : bytes <= 32 ? 32 : 64; // the grid's layouts (CANDataGrid)
     if (ui->gridData->getBytesToDraw() == bytes) return;
     ui->gridData->setBytesToDraw(bytes);
+#ifdef Q_OS_WASM
+    fitGridToPage();
+#else
     const int cols = bytes > 32 ? 32 : bytes > 8 ? 16 : 8;
     ui->gridData->setMinimumSize(qMax(280, cols * 20 + 24), 280); // wider, not taller: the dialog is as tall as the page
+#endif
 }
 
 // The frame length of the ID typed in: its newest frame among the last 100 000 in the trace, or its DBC message.

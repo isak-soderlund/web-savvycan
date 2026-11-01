@@ -137,6 +137,17 @@ void NewConnectionDialog::selectSerial()
     ui->cbCanFd->setHidden(true);
     ui->cbDataRate->setHidden(true);
     ui->lblDataRate->setHidden(true);
+#ifdef Q_OS_WASM
+    // web-savvycan (usability study 2026-10-30, B1): GVRET's bus is chosen here as LAWICEL's is, and Create New
+    // Connection enables it with these settings once the device has answered (ConnectionWindow::handleNewConn): rc1's
+    // GVRET bus starts disabled, so before, "Connected" showed no frames until Enable Bus + Save Bus Settings.
+    ui->cbCANSpeed->setHidden(false);
+    ui->lblCANSpeed->setHidden(false);
+    ui->cbCanFd->setHidden(false);
+    ui->cbDataRate->setHidden(false);
+    ui->lblDataRate->setHidden(false);
+    fillBusSpeedLists();
+#endif
 
     fillSerialPorts();
 }
@@ -149,13 +160,18 @@ void NewConnectionDialog::fillSerialPorts()
 
     for (int i = 0; i < ports.count(); i++)
     {
+#ifdef Q_OS_WASM
+        ui->cbPort->addItem(WebSerialHub::displayName(ports[i].portName()), ports[i].portName());
+#else
         ui->cbPort->addItem(ports[i].portName());
+#endif
         if (!ports[i].description().isEmpty())
             ui->cbPort->setItemData(i, ports[i].description(), Qt::ToolTipRole);
     }
     int idx = ui->cbPort->findText(current);
     if (idx >= 0) ui->cbPort->setCurrentIndex(idx);
 #ifdef Q_OS_WASM
+    if (idx < 0 && ui->cbPort->count() > 0) ui->cbPort->setCurrentIndex(0);
     if (lblWebSerial)
     {
         if (!WebSerialHub::isSupported())
@@ -216,7 +232,7 @@ void NewConnectionDialog::webSerialPortChosen(const QString &name, const QString
         return;
     }
     fillSerialPorts();
-    int idx = ui->cbPort->findText(name);
+    int idx = ui->cbPort->findData(name);
     if (idx >= 0) ui->cbPort->setCurrentIndex(idx);
     lblWebSerial->clear();
 }
@@ -381,6 +397,9 @@ void NewConnectionDialog::setPortName(CANCon::type pType, QString pPortName, QSt
         case CANCon::LAWICEL:
         {
             int idx = ui->cbPort->findText(pPortName);
+#ifdef Q_OS_WASM
+            if (idx < 0) idx = ui->cbPort->findData(pPortName);
+#endif
             if( idx<0 ) idx=0;
             ui->cbPort->setCurrentIndex(idx);
             break;
@@ -424,6 +443,10 @@ void NewConnectionDialog::setPortName(CANCon::type pType, QString pPortName, QSt
 
 QString NewConnectionDialog::getPortName()
 {
+#ifdef Q_OS_WASM
+    // the combo box shows "resolve-can-1"; the port's name is the item's data
+    if (ui->cbPort->currentData().isValid()) return ui->cbPort->currentData().toString();
+#endif
     switch( getConnectionType() ) {
     case CANCon::GVRET_SERIAL:
     case CANCon::SERIALBUS:
@@ -465,6 +488,9 @@ int NewConnectionDialog::getSerialSpeed()
 //connection types whose CAN speed / CAN FD / data rate are chosen in this dialog
 bool NewConnectionDialog::hasBusSettings()
 {
+#ifdef Q_OS_WASM
+    if (getConnectionType() == CANCon::GVRET_SERIAL) return true; // the bus enabled as chosen here (selectSerial)
+#endif
     return getConnectionType() == CANCon::LAWICEL || getConnectionType() == CANCon::SERIALBUS;
 }
 

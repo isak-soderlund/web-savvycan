@@ -248,7 +248,8 @@ void DiscreteStateWindow::writeSettings()
 void DiscreteStateWindow::setLabelColor(int which)
 {
     // SavvyCAN's red, blue and green; in dark lighter ones (pure blue can't be read on a dark window)
-    static const QColor light[3] = {Qt::red, Qt::blue, Qt::green};
+    // web-savvycan (usability study): darker red and green in light (DONE's pure green on light grey was 1.2:1)
+    static const QColor light[3] = {QColor(0xc0, 0x00, 0x00), Qt::blue, QColor(0x00, 0x7a, 0x1f)};
     static const QColor dark[3] = {QColor(0xff, 0x60, 0x60), QColor(0x6c, 0x9c, 0xff), QColor(0x40, 0xe0, 0x40)};
     QPalette pal = ui->lblStatus->palette();
     const QColor c = (Theme::isDark() ? dark : light)[qBound(0, which, 2)];

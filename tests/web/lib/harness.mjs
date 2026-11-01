@@ -122,17 +122,18 @@ export class AppDriver {
     await this.click('button', 'Choose device', 'button "Choose device..." (RESOLVE.md MVP #2)');
   }
   /**
-   * Connection > Open Connection Window > Add New Device Connection > GVRET or LAWICEL > Choose device... (unless the
-   * port is already granted) > Create New Connection. GVRET: then SavvyCAN's Bus Details (Speed, Enable Bus, Enable
-   * CAN FD, CAN FD Data Rate, Save Bus Settings) once the connection is up. LAWICEL: the bus is set in the New
-   * Connection dialog (CAN Bus Speed, CAN-FD, CAN-FD data rate). Closes the connection window at the end.
+   * Connection > Open Connection Window > Add New Device Connection > GVRET or LAWICEL > the bus in the New Connection
+   * dialog (CAN Bus Speed, CAN-FD, CAN-FD data rate; for GVRET too since the usability fixes of 2026-11-01: Create New
+   * Connection enables the bus as chosen) > Choose device... (unless the port is already granted) > Create New
+   * Connection. `busDetails: true` (GVRET): the bus set afterwards through SavvyCAN's Bus Details instead (Speed,
+   * Enable Bus, Enable CAN FD, CAN FD Data Rate, Save Bus Settings), as before. Closes the connection window at the end.
    */
-  async connect({ protocol = 'gvret', bitrate = 500000, fd = true, dataBitrate = 2000000, expectOpen = true } = {}) {
+  async connect({ protocol = 'gvret', bitrate = 500000, fd = true, dataBitrate = 2000000, expectOpen = true, busDetails = false } = {}) {
     const page = this.page;
     await this.menu('Connection', 'Open Connection Window');
     await this.click('button', 'Add New Device Connection');
     await this.click('radio', protocol === 'gvret' ? 'Serial Connection (GVRET)' : 'LAWICEL');
-    if (protocol !== 'gvret') {
+    if (protocol !== 'gvret' || !busDetails) {
       const fdBox = await this.need(this.role('checkbox', /^CAN-FD$/), 'checkbox "CAN-FD"');
       await this.pickCombo(fdBox, 'Shift+Tab', bitrate);              // CAN Bus Speed, before CAN-FD
       await this.setChecked(fdBox, fd);
@@ -147,7 +148,7 @@ export class AppDriver {
       const s = window.__rc1.stats();
       return p === 'gvret' ? s.mode === 'gvret' && s.bytesFromHost > 20 : s.channel.open || s.sessions > 0;
     }, protocol, { timeout: 20000 });
-    if (protocol === 'gvret') {
+    if (protocol === 'gvret' && busDetails) {
       await page.waitForFunction(() => window.webSavvyCAN.stats().connected, null, { timeout: 20000 });
       // Bus Details fill in from the device once it is connected: set them after that. Its checkboxes are all named
       // "Bus Details:" (their labels aren't buddies), in the .ui's order Listen Only, Enable Bus, Enable CAN FD.
