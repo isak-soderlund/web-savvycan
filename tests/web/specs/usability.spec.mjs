@@ -328,19 +328,14 @@ test('M8: Save Log File downloads a GVRET CSV (SavvyCAN_<time>.csv) of the trace
   expect(rows[0]).toMatch(/^Time Stamp,ID,Extended/);
   expect(rows.length - 1, 'every frame of the trace').toBe(LOG.length);
   expect(rows[1].split(',').slice(0, 2)).toEqual(['1000000', '0000055B']);
-  // another format from the list: candump (the box's keyboard search)
+  // another format from the list: candump
   const dump = await captureSave(page, async () => {
     await app.menu('File', /^Save Log File$/i);
     await page.waitForFunction(() => window.webSavvyCAN.modal().open, null, { timeout: 10000 });
-    // a real click on the format box opens its list; typed letters pick the entry, Enter takes it
-    const m = await hook(page, 'modal');
-    await page.mouse.click(m.x + m.width / 2, m.y + 75);
-    await page.waitForTimeout(400);
-    await page.keyboard.type('Cand');
-    await page.waitForTimeout(300);
-    await page.keyboard.press('Enter');   // takes the entry (and, as Qt does, the dialog's OK)
-    await page.waitForTimeout(400);
-    if ((await hook(page, 'modal')).open) await clickIn(page, 'button', /^OK$/);
+    // the format box set to candump as typed into it (Qt's combo box isn't reachable by role), then OK
+    expect(await hook(page, 'modalPick', 'Candump'), 'candump in the format list').toBe(true);
+    await shot(page, 'm8-format-candump');
+    await clickIn(page, 'button', /^OK$/);
   });
   expect(dump.name).toMatch(/^SavvyCAN_.*\.log$/);
   expect(dump.text.trim().split('\n').length).toBe(LOG.length);

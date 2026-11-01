@@ -83,8 +83,9 @@ for (const theme of ['light', 'dark']) {
         expect(s.pageWidth, `${w.name}: its page fills the width`).toBeGreaterThanOrEqual(1270);
         const before = await page.screenshot();
         if (w.name === 'graph') await shot(page, theme, 'graph');
-        // The owner's click: on the page beside where the floating window used to be (its right half, the bottom).
-        for (const [x, y] of [[1100, 450], [1200, 760], [640, 700]]) {
+        // The owner's click: on the page beside where the floating window used to be (its right half, the bottom; not on
+        // a combo box: its list would take the next click).
+        for (const [x, y] of [[1100, 450], [1200, 760], [640, 525]]) {
           await page.mouse.click(x, y);
           await page.waitForTimeout(250);
         }

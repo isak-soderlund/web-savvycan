@@ -285,7 +285,27 @@ static QJsonArray statusBarTexts()
     return out;
 }
 
+// The open modal dialog's combo box set to the entry starting with `text` (as typed into the closed box), e.g. Save Log
+// File's format list; 1 when found
+static int modalPick(const QString &text)
+{
+    QWidget *m = QApplication::activeModalWidget();
+    QComboBox *box = m ? m->findChild<QComboBox *>() : nullptr;
+    if (!box) return 0;
+    for (int i = 0; i < box->count(); i++)
+        if (box->itemText(i).startsWith(text, Qt::CaseInsensitive)) { box->setCurrentIndex(i); return 1; }
+    return 0;
+}
+
+EM_JS(void, wsc_modal_arg, (char *out, int n), { stringToUTF8(window.__wscModalArg || '', out, n); });
+
 extern "C" {
+EMSCRIPTEN_KEEPALIVE int wsc_modal_pick()
+{
+    char buf[256];
+    wsc_modal_arg(buf, sizeof buf);
+    return modalPick(QString::fromUtf8(buf));
+}
 EMSCRIPTEN_KEEPALIVE const char *wsc_modal() { return keep(QJsonDocument(modalState()).toJson(QJsonDocument::Compact)); }
 EMSCRIPTEN_KEEPALIVE const char *wsc_connection_state() { return keep(QJsonDocument(connectionState()).toJson(QJsonDocument::Compact)); }
 EMSCRIPTEN_KEEPALIVE const char *wsc_right_panel() { return keep(QJsonDocument(rightPanelState()).toJson(QJsonDocument::Compact)); }
@@ -378,6 +398,7 @@ EM_JS(void, wsc_install_hook, (), {
         setTheme: (mode) => _wsc_set_theme({ system: 0, light: 1, dark: 2 }[mode] ?? 0),
         traceTail: (n) => JSON.parse(UTF8ToString(_wsc_trace_tail(n | 0))),
         modal: () => JSON.parse(UTF8ToString(_wsc_modal())),
+        modalPick: (text) => { window.__wscModalArg = String(text); try { return _wsc_modal_pick() === 1; } finally { delete window.__wscModalArg; } },
         connectionState: () => JSON.parse(UTF8ToString(_wsc_connection_state())),
         statusBar: () => JSON.parse(UTF8ToString(_wsc_status_bar())),
         rightPanel: () => JSON.parse(UTF8ToString(_wsc_right_panel())),

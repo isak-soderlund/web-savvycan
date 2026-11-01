@@ -129,7 +129,7 @@ window, its DBC signal); actions where Qt's combo boxes, tables and trees aren't
 sig)` / `graphDialogPick(node, msg, sig)` (the Node/Message/Signal boxes), `traceContextMenu(fromEnd, line)` (a right
 click on line `line` of a row's Data cell; the test picks the menu entry by name).
 Usability fixes (2026-11-01): `modal()` (the modal dialog open: class, title, its frame on the page, `focused`,
-`stackIndex`/`topIndex`: equal when it is the window in front), `connectionState()` (the connection window's rows as
+`stackIndex`/`topIndex`: equal when it is the window in front), `modalPick(text)` (its combo box set to the entry starting with `text`, as typed), `connectionState()` (the connection window's rows as
 shown, the selected row, Bus Details: enabled, title, speed, Enable Bus, CAN FD, data rate), `statusBar()` (the status
 bar's labels: connection, file, logging, dropped), `rightPanel()` (the main screen's right panel: each widget's place, a
 label's text height); `graphDialog()` also gives its frame (`x`, `y`, `width`, `height`), `txtName` and `addButton`
