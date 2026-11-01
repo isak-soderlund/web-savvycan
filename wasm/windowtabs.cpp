@@ -45,6 +45,7 @@ static constexpr int kTabsGap = 17;      // after the last menu (a divider in th
 static constexpr int kTabMax = 220;      // a tab's width with room to spare (Chrome's are ~240)
 static constexpr int kTabMin = 84;       // the smallest a tool tab gets before the bar scrolls (icon + elided title)
 static constexpr int kListButton = 28;   // the tab list's button at the bar's end
+static constexpr int kScroller = 26;     // each of the bar's two scroll arrows (QTabBar::scroller in restyle())
 static constexpr int kNarrowPage = 900;  // below this the page says the tool is made for a computer's screen
 
 // The window's own state on the page (window.savvycanTopBar) and its "savvycan-topbar" event, read by the website's
@@ -275,6 +276,19 @@ protected:
         setHovered(tabAt(e->position().toPoint()));
     }
     void mouseReleaseEvent(QMouseEvent *e) override;   // a middle click closes the tab (as Chrome)
+    // The wheel doesn't scroll the bar by pixels (that left a part of a tab at the bar's left edge): it brings the
+    // next or previous tab into view, a whole tab at a time, as the arrows do
+    void wheelEvent(QWheelEvent *e) override
+    {
+        e->accept();
+        const QPoint a = e->angleDelta().isNull() ? e->pixelDelta() : e->angleDelta();
+        const int d = a.y() != 0 ? a.y() : a.x();
+        if (pinned || d == 0 || count() == 0) return;
+        // the arrows' own buttons do the stepping (QTabBar's scroll buttons, by their object names)
+        auto *b = findChild<QToolButton *>(d > 0 ? QStringLiteral("ScrollLeftButton") : QStringLiteral("ScrollRightButton"),
+                                           Qt::FindDirectChildrenOnly);
+        if (b && b->isEnabled()) b->click();
+    }
     void mousePressEvent(QMouseEvent *e) override
     {
         if (e->button() == Qt::MiddleButton && !pinned) {   // a middle click closes the tab (as Chrome); QTabBar ignores it
@@ -286,6 +300,17 @@ protected:
         QTabBar::mousePressEvent(e);
     }
     int middlePressed = -1;
+public:
+    // the width the tabs scroll in: up to the leftmost arrow when the arrows show (they sit at the bar's end), 0 when not
+    int scrollAreaWidth() const
+    {
+        int x = -1;
+        for (QToolButton *b : findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly))
+            if (b->isVisible()) x = x < 0 ? b->x() : qMin(x, b->x());
+        return qMax(0, x);
+    }
+
+protected:
     void leaveEvent(QEvent *e) override
     {
         QTabBar::leaveEvent(e);
@@ -328,6 +353,8 @@ public:
     int reserve = 0;           // the page's texts at the row's right end
     int published[5] = {-1, -1, -1, -1, -1};
     int laidOut[5] = {-1, -1, -1, -1, -1};
+    int scrollTrim = 0;        // px off the bar so the scrolled tabs' area is whole tabs wide
+    int trimFor = -1;          // the bar's width scrollTrim was found for
 
     Page *pageOf(QObject *o) const
     {
@@ -780,9 +807,10 @@ void Host::restyle()
         "QTabBar[idle=\"true\"]::tab:selected:hover { background: %2; color: %3; }"
         "QTabBar QToolButton { background: %5; border: none; border-radius: 6px; margin: 4px 1px; }"
         "QTabBar QToolButton:hover { background: %2; }"
-        "QTabBar::scroller { width: 26px; }"
+        "QTabBar::scroller { width: %6px; }"
         "QTabBar::tear { image: none; width: 0; border: none; }")
-                           .arg(css(c.text), css(c.hover), css(c.textActive), css(c.active), css(c.strip));
+                           .arg(css(c.text), css(c.hover), css(c.textActive), css(c.active), css(c.strip))
+                           .arg(kScroller);
     for (TabStrip *t : {pin, bar}) {
         t->setStyleSheet(strips);
         t->separator = c.separator;
@@ -905,7 +933,13 @@ void Host::layoutBar()
     if (narrow) { room += pinWidth; pinWidth = 0; }
     pin->setGeometry(left, kTabTop, pinWidth, kRowHeight - kTabTop);
     bar->fit(room);
-    const int barWidth = qMax(0, qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), qMax(room, narrow ? kTabMin : 0)));
+    int barWidth = qMax(0, qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), qMax(room, narrow ? kTabMin : 0)));
+    // Scrolling (the tabs at their smallest still don't fit): the tabs' area beside the two arrows (at the bar's end)
+    // is a whole number of tabs wide. QTabBar scrolls a tab into view by aligning its edge with the area's edge, so
+    // the first tab in view then starts exactly at the bar's left edge, right of the pinned Frames tab: never a
+    // part of a tab there that looked as if it came from under Frames (coordinator 2026-11-01).
+    if (!narrow && bar->limit > 0 && bar->count() * bar->limit > barWidth && barWidth > 2 * kScroller + bar->limit)
+        barWidth = 2 * kScroller + ((barWidth - 2 * kScroller) / bar->limit) * bar->limit;
     // a phone: no room after the menus even for one tab: the tab in front covers the menus' right end (it stays in
     // the page; the menus it covers are reachable again from the Frames tab)
     const int listW = bar->count() > 0 ? kListButton : 0;
@@ -913,7 +947,12 @@ void Host::layoutBar()
         left = qMax(4, menu->width() - pinWidth - barWidth - listW - 4);
     pin->setGeometry(left, kTabTop, pinWidth, kRowHeight - kTabTop);
     pin->raise();
-    bar->setGeometry(left + pinWidth, kTabTop, barWidth, kRowHeight - kTabTop);
+    // only while the tabs scroll (they don't all fit at their smallest), and found again whenever the bar's width,
+    // its tabs or the current one change
+    const bool scrolls = !narrow && bar->limit > 0 && bar->count() * bar->limit > barWidth;
+    if (!scrolls || scrollTrim >= barWidth || barWidth != trimFor) scrollTrim = 0;
+    trimFor = barWidth;
+    bar->setGeometry(left + pinWidth, kTabTop, barWidth - scrollTrim, kRowHeight - kTabTop);
     bar->raise();
     listButton->raise();
     // laid out again when anything that moves the tabs changed (not on every call: refresh() asks the menu bar for a
@@ -924,9 +963,21 @@ void Host::layoutBar()
         bar->relayout();
         updateCloseButtons();   // crowded or not: which tabs keep a close button's room
     }
+    // the tabs' area (left of the arrows, measured: the style decides their size) a whole number of tabs wide: the
+    // bar a little narrower (trim), kept for the next layouts
+    if (const int area = bar->scrollAreaWidth(); scrolls && area > 0) {
+        if (area % bar->limit) {
+            scrollTrim += area % bar->limit;
+            bar->setGeometry(bar->x(), kTabTop, qMax(0, barWidth - scrollTrim), kRowHeight - kTabTop);
+            bar->relayout();
+        }
+    } else if (scrollTrim) {
+        scrollTrim = 0;
+        bar->setGeometry(bar->x(), kTabTop, barWidth, kRowHeight - kTabTop);
+    }
     if (current > 0 && bar->currentIndex() != current - 1) bar->setCurrentIndex(current - 1);
     pin->update();
-    listButton->setGeometry(left + pinWidth + barWidth + 2, kTabTop + 3, kListButton - 4, kRowHeight - kTabTop - 6);
+    listButton->setGeometry(left + pinWidth + bar->width() + 2, kTabTop + 3, kListButton - 4, kRowHeight - kTabTop - 6);
     listButton->setVisible(bar->count() > 0);
     const int width = pinWidth + barWidth + (bar->count() > 0 ? kListButton : 0);
     narrowNotice->setVisible(main->width() < kNarrowPage);

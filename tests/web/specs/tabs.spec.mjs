@@ -277,6 +277,39 @@ async function expectAllFit(page, what) {
   return s;
 }
 
+/** Nothing of a tool tab right next to the pinned Frames tab unless a whole tab starts there (coordinator
+ * 2026-11-01: a scrolled bar showed the end of a tab, "ra...", as if it came from under Frames). Geometry: no tool tab
+ * cut by the tools' area's left edge (the first one in view starts exactly there). Pixels: the first 10 px right of
+ * Frames are a tab's left padding or the strip, no text or icon. */
+async function expectCleanRightOfFrames(page, what) {
+  await page.mouse.move(640, 500);
+  await page.waitForTimeout(150);
+  const s = await tabs(page);
+  const edge = s.tabs[0].x + s.tabs[0].width;   // the tools' area starts here
+  for (const [i, t] of s.tabs.entries()) {
+    if (i === 0 || t.width <= 0) continue;
+    expect(t.x < edge && t.x + t.width > edge, `${what}: tab ${i} "${t.title}" cut at Frames' right edge (x ${t.x}..${t.x + t.width}, edge ${edge})`).toBe(false);
+  }
+  const first = s.tabs.slice(1).filter((t) => t.x >= edge).sort((a, b) => a.x - b.x)[0];
+  if (first) expect(first.x - edge, `${what}: the first tab in view starts at Frames' right edge`).toBeLessThanOrEqual(1);
+  const png = await page.screenshot();
+  const busy = await page.evaluate(async ([b64, x0, y0, h]) => {
+    const img = await new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = 'data:image/png;base64,' + b64; });
+    const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(x0 + 1, y0 + 4, 10, h - 8).data;
+    // against the region's first pixel (the tab's or the strip's background): text and icons differ from it strongly
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+      const base = 0.3 * d[0] + 0.59 * d[1] + 0.11 * d[2];
+      if (Math.abs(lum - base) > 40) n++;
+    }
+    return n;
+  }, [png.toString('base64'), edge, s.tabs[0].y, s.tabs[0].height]);
+  expect(busy, `${what}: no text or icon pixels in the 10 px right of Frames`).toBeLessThanOrEqual(3);
+}
+
 const SEVEN = [['File', 'Preferences'], ['RE Tools', 'Flow View'], ['RE Tools', 'Frame Data Analysis'],
   ['RE Tools', 'Range State'], ['RE Tools', 'Capture Bisector'], ['RE Tools', 'DBC Comparison']];
 
@@ -330,6 +363,38 @@ test('M10: twelve tool tabs: at least 84 px, icons, the tab list reaches every t
   expect(s.tabs.map((t) => t.title)).toContain('Single/Multi State');
   expect(s.tabs.map((t) => t.title)).toContain('File Comparison');
   await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-1280.png') });
+  await expectCleanRightOfFrames(page, 'Frames in front');
+  // a tool in front (the bar scrolled to it), and the bar scrolled by the wheel
+  await page.evaluate(() => window.webSavvyCAN.selectTab(6));
+  await page.waitForTimeout(300);
+  await expectCleanRightOfFrames(page, 'tab 6 in front');
+  await page.evaluate(() => window.webSavvyCAN.selectTab(12));
+  await page.waitForTimeout(300);
+  await expectCleanRightOfFrames(page, 'the last tab in front');
+  await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-1280-last.png') });
+  s = await tabs(page);
+  await page.mouse.move(s.barLeft + s.barWidth / 2, s.tabs[0].y + 10);
+  const firstInView = async () => (await tabs(page)).tabs.findIndex((t, i) => i > 0 && t.visible);
+  const atEnd = await firstInView();
+  for (const dy of [-120, -120, 120]) {
+    await page.mouse.wheel(0, dy);
+    await page.waitForTimeout(250);
+    await expectCleanRightOfFrames(page, `after the wheel (${dy})`);
+  }
+  // the bar's left arrow (at its end, before the tab list): one whole tab back, clean at Frames
+  s = await tabs(page);
+  const barRight = s.barLeft + s.barWidth;
+  const before = await firstInView();
+  // the two arrows share what is right of the tabs' area (their size is the style's): the left one is the first half
+  const areaEnd = Math.max(...s.tabs.slice(1).filter((t) => t.visible).map((t) => t.x + t.width));
+  await page.mouse.click(areaEnd + (barRight - areaEnd) / 4, s.tabs[0].y + s.tabs[0].height / 2);
+  await page.waitForTimeout(300);
+  expect((await tabs(page)).tabs.length, 'the arrow closed nothing').toBe(s.tabs.length);
+  await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-1280-arrow.png') });
+  await expectCleanRightOfFrames(page, 'after the left arrow');
+  expect(await firstInView(), 'the left arrow: one whole tab back').toBe(before - 1);
+  void atEnd;
+  await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-1280-wheel.png') });
   // the tab list: a real click on its button, a tab picked from it
   expect(s.listButton.visible, 'the tab list button').toBe(true);
   await page.mouse.click(s.listButton.x + s.listButton.width / 2, s.listButton.y + s.listButton.height / 2);
