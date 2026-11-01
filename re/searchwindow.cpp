@@ -82,8 +82,10 @@ SearchWindow::SearchWindow(const FrameListView *frames, DBCHandler *handler, QWi
         results->setSelectionBehavior(QAbstractItemView::SelectRows);
         results->setSelectionMode(QAbstractItemView::SingleSelection);
         results->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        results->setMinimumHeight(140);
-        main->addWidget(results, 1);
+        // about six rows: the criteria and the bit grid above keep their room
+        results->setMinimumHeight(6 * 20 + 26);
+        results->setMaximumHeight(10 * 20 + 26);
+        main->addWidget(results, 0);
         connect(results, &QTableWidget::currentCellChanged, this, [this](int row) {
             if (row < 0 || row >= matchingIndices.size() || row == currentMatchIndex) return;
             currentMatchIndex = row;

@@ -268,6 +268,11 @@ protected:
         setHovered(tabAt(e->position().toPoint()));
     }
     void mouseReleaseEvent(QMouseEvent *e) override;   // a middle click closes the tab (as Chrome)
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        if (e->button() == Qt::MiddleButton && !pinned) { e->accept(); return; }   // QTabBar ignores it: its release would go elsewhere
+        QTabBar::mousePressEvent(e);
+    }
     void leaveEvent(QEvent *e) override
     {
         QTabBar::leaveEvent(e);
@@ -432,14 +437,8 @@ Host::Host(QMainWindow *main) : QObject(main), main(main)
     listButton->setAutoRaise(true);
     connect(listButton, &QToolButton::clicked, this, [this] { showTabList(); });
     listButton->show();
-    // keyboard: Chrome keeps Ctrl+Tab, Ctrl+PageUp/Down and Ctrl+W for its own tabs (a page can't have them)
-    auto *next = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Right), main);
-    auto *prev = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_Left), main);
-    auto *closeKey = new QShortcut(QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_W), main);
-    for (QShortcut *k : {next, prev, closeKey}) k->setContext(Qt::ApplicationShortcut);
-    connect(next, &QShortcut::activated, this, [this] { step(1); });
-    connect(prev, &QShortcut::activated, this, [this] { step(-1); });
-    connect(closeKey, &QShortcut::activated, this, [this] { if (current > 0) closeTab(current); });
+    // keyboard (eventFilter): Alt+Shift+Left/Right, Alt+Shift+W. Chrome keeps Ctrl+Tab, Ctrl+PageUp/Down and Ctrl+W
+    // for its own tabs (a page can't have them).
     pin->setTabToolTip(0, QApplication::translate("WindowTabs", "SavvyCAN's main screen: the frames"));
     // a click on a tab (also on the tools' current one while the main screen is in front)
     connect(pin, &QTabBar::tabBarClicked, this, [this](int) { select(0); });
@@ -531,10 +530,25 @@ bool Host::eventFilter(QObject *o, QEvent *e)
     case QEvent::WindowTitleChange:
         if (Page *p = pageOf(o)) retitle(p);
         break;
-    case QEvent::KeyPress:
+    case QEvent::ShortcutOverride:
+    case QEvent::KeyPress: {
+        // the tabs' keys, whichever widget has the focus (a line edit would take Alt+Shift+arrows as text keys); not
+        // while a modal dialog is open
+        auto *k = static_cast<QKeyEvent *>(e);
+        const Qt::KeyboardModifiers mods = k->modifiers() & (Qt::AltModifier | Qt::ShiftModifier | Qt::ControlModifier | Qt::MetaModifier);
+        if (mods == (Qt::AltModifier | Qt::ShiftModifier) && !QApplication::activeModalWidget()
+            && (k->key() == Qt::Key_Left || k->key() == Qt::Key_Right || k->key() == Qt::Key_W)) {
+            if (e->type() == QEvent::ShortcutOverride) { e->accept(); return true; }   // the key press comes here next
+            if (!k->isAutoRepeat() || k->key() != Qt::Key_W) {
+                if (k->key() == Qt::Key_W) { if (current > 0) closeTab(current); }
+                else step(k->key() == Qt::Key_Right ? 1 : -1);
+            }
+            return true;
+        }
         // Escape would close a dialog-based tool (QDialog::reject): a stray key shouldn't close a tab.
-        if (static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape && pageOf(o)) return true;
+        if (e->type() == QEvent::KeyPress && k->key() == Qt::Key_Escape && pageOf(o)) return true;
         break;
+    }
     case QEvent::Resize:
     case QEvent::LayoutRequest:
         if (o == menu) layoutBar();
@@ -772,7 +786,7 @@ void Host::showTabList()
     QMenu menuList(main);
     for (int i = 0; i < count(); i++) {
         QAction *a = menuList.addAction(i == 0 ? pin->tabIcon(0) : bar->tabIcon(i - 1),
-                                        i == 0 ? pin->tabText(0) : tabs[i - 1]->tool->windowTitle().remove(QStringLiteral("[*]")).trimmed());
+                                        i == 0 ? pin->tabText(0) : bar->tabText(i - 1));
         a->setCheckable(true);
         a->setChecked(i == current);
         a->setData(i);
@@ -800,6 +814,7 @@ void Host::keepModalInFront()
         const bool ownChild = f && f->transientParent() == h;
         if (!ownChild) {
             h->raise();
+            m->activateWindow();
             h->requestActivate();
         }
     }
@@ -822,10 +837,30 @@ void Host::fitModal(QWidget *d)
     at.setX(qBound(0, at.x(), qMax(0, page.width() - f.width())));
     at.setY(qBound(0, at.y(), qMax(0, page.height() - f.height())));
     if (at != f.topLeft()) d->move(d->pos() + (at - f.topLeft()));
+    // the keyboard into it (Enter = its default button, Escape = cancel): the page's focus stayed on the window below
+    d->raise();
+    d->activateWindow();
+    if (QWindow *h = d->windowHandle()) h->requestActivate();
 }
 
 void Host::updateCloseButtons()
 {
+    // Crowded (tabs at their shared width): only the current and the hovered tab keep their close button's room, so
+    // the others show more of their title (usability study M10: at 84 px a tab showed its icon and "..." only)
+    const bool crowded = bar->limit > 0;
+    for (int i = 0; i < bar->count() && i < tabs.size(); i++) {
+        Page *p = tabs[i];
+        const bool shown = i + 1 == current || i == bar->hovered;
+        QWidget *has = bar->tabButton(i, QTabBar::RightSide);
+        if (p->close && crowded && !shown && has == p->close) {
+            bar->setTabButton(i, QTabBar::RightSide, nullptr);
+            p->close->hide();
+        } else if (p->close && (!crowded || shown) && has != p->close) {
+            bar->setTabButton(i, QTabBar::RightSide, p->close);
+            p->close->show();
+        }
+        if (p->close) p->close->setShown(shown);
+    }
     for (int i = 0; i < bar->count(); i++)
         if (auto *b = static_cast<CloseButton *>(bar->tabButton(i, QTabBar::RightSide)))
             b->setShown(i + 1 == current || i == bar->hovered);
@@ -851,17 +886,24 @@ void Host::layoutBar()
     // (the current tab is always in view; the list button reaches the others)
     const bool narrow = room < kTabMin && bar->count() > 0 && current > 0;
     pin->setVisible(!narrow);
+    bar->setUsesScrollButtons(!narrow);   // no room for the arrows next to one tab: the tab list reaches the others
     if (narrow) { room += pinWidth; pinWidth = 0; }
     pin->setGeometry(left, kTabTop, pinWidth, kRowHeight - kTabTop);
     bar->fit(room);
     const int barWidth = qMax(0, qMin(bar->limit > 0 ? bar->count() * bar->limit : bar->naturalWidth(), qMax(room, narrow ? kTabMin : 0)));
+    // a phone: no room after the menus even for one tab: the tab in front covers the menus' right end (it stays in
+    // the page; the menus it covers are reachable again from the Frames tab)
+    if (narrow && left + barWidth + kListButton > menu->width()) left = qMax(4, menu->width() - barWidth - kListButton - 4);
     bar->setGeometry(left + pinWidth, kTabTop, barWidth, kRowHeight - kTabTop);
+    bar->raise();
+    listButton->raise();
     // laid out again when anything that moves the tabs changed (not on every call: refresh() asks the menu bar for a
     // layout, which calls this again)
     const int sig[5] = {bar->count(), bar->limit, barWidth, current, bar->naturalWidth()};
     if (!std::equal(sig, sig + 5, laidOut)) {
         std::copy(sig, sig + 5, laidOut);
         bar->relayout();
+        updateCloseButtons();   // crowded or not: which tabs keep a close button's room
     }
     if (current > 0 && bar->currentIndex() != current - 1) bar->setCurrentIndex(current - 1);
     pin->update();

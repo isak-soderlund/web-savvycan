@@ -13,6 +13,14 @@ mkdirSync(DIR, { recursive: true });
 const shot = (page, name) => page.screenshot({ path: join(DIR, `${name}.png`) });
 const hook = (page, fn, ...args) => page.evaluate(([f, a]) => window.webSavvyCAN[f](...a), [fn, args]);
 const conn = (page) => hook(page, 'connectionState');
+/** A real mouse click on a widget of the open modal dialog (`role`, `name`, as the accessibility tree names it): the
+ * keyboard goes to it, as when a user clicks into a dialog. */
+async function clickIn(page, role, name) {
+  const el = page.getByRole(role, name ? { name } : {}).last();
+  const b = await el.boundingBox();
+  await page.mouse.click(b.x + Math.min(20, b.width / 2), b.y + b.height / 2);
+  await page.waitForTimeout(250);
+}
 const statusText = async (page) => (await hook(page, 'statusBar')).map((l) => l.text).join(' | ');
 
 /** Connection > Open Connection Window > Add New Device Connection > GVRET, the bus in the dialog, Create. */
@@ -133,7 +141,7 @@ test('M4: a graph made before its ID is on the bus shows the data, not an 8 µs 
   // the graph window has no menu bar in the browser (owner 2026-11-01): Reset View from the plot's right-click menu
   await page.mouse.click(640, 420, { button: 'right' });
   await page.waitForTimeout(400);
-  await app.click('menuitem', /^Reset View/);
+  await page.getByRole('menuitem', { name: /^Reset View/ }).last().click({ force: true });
   await page.waitForTimeout(400);
   const r = await hook(page, 'graphState');
   expect(r.xLower, 'Reset View starts at the first point').toBe(r.series[0].firstKey);
@@ -199,7 +207,8 @@ for (const theme of ['light', 'dark']) {
       const after = await hook(page, 'graphDialog');
       expect(after, 'typed values kept').toMatchObject({ txtName: 'my graph', txtID: '0x55B', txtStartBit: '16' });
       await shot(page, `modal-${theme}-graph-after-clicks`);
-      // Enter adds the graph ("Add this graph" is the default button)
+      // Enter adds the graph ("Add this graph" is the default button), once the user is back in the dialog
+      await clickIn(page, 'textbox');   // a field of the dialog (the keyboard there again)
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => !window.webSavvyCAN.graphDialog().open, null, { timeout: 5000 });
       expect((await hook(page, 'graphState')).graphs, 'Enter added the graph').toBe(2);
@@ -299,7 +308,7 @@ test('M8: Save Log File downloads a GVRET CSV (SavvyCAN_<time>.csv) of the trace
     await app.menu('File', /^Save Log File$/i);
     await page.waitForFunction(() => window.webSavvyCAN.modal().open, null, { timeout: 10000 });
     await shot(page, 'm8-format');
-    await page.keyboard.press('Enter');   // GVRET, the list's first entry
+    await clickIn(page, 'button', /^OK$/);   // GVRET, the list's first entry
   });
   expect(csv, 'a file came out').toBeTruthy();
   expect(csv.name).toMatch(/^SavvyCAN_\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.csv$/);
@@ -311,9 +320,15 @@ test('M8: Save Log File downloads a GVRET CSV (SavvyCAN_<time>.csv) of the trace
   const dump = await captureSave(page, async () => {
     await app.menu('File', /^Save Log File$/i);
     await page.waitForFunction(() => window.webSavvyCAN.modal().open, null, { timeout: 10000 });
+    // a real click on the format box opens its list; typed letters pick the entry, Enter takes it
+    const m = await hook(page, 'modal');
+    await page.mouse.click(m.x + m.width / 2, m.y + 75);
+    await page.waitForTimeout(400);
     await page.keyboard.type('Cand');
     await page.waitForTimeout(300);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');   // takes the entry (and, as Qt does, the dialog's OK)
+    await page.waitForTimeout(400);
+    if ((await hook(page, 'modal')).open) await clickIn(page, 'button', /^OK$/);
   });
   expect(dump.name).toMatch(/^SavvyCAN_.*\.log$/);
   expect(dump.text.trim().split('\n').length).toBe(LOG.length);
@@ -322,7 +337,7 @@ test('M8: Save Log File downloads a GVRET CSV (SavvyCAN_<time>.csv) of the trace
   const filtered = await captureSave(page, async () => {
     await app.menu('File', /^Save Filtered Log File$/i);
     await page.waitForFunction(() => window.webSavvyCAN.modal().open, null, { timeout: 10000 });
-    await page.keyboard.press('Enter');
+    await clickIn(page, 'button', /^OK$/);
   });
   expect(filtered.text.trim().split('\n').length - 1).toBe(LOG.length);
 });
@@ -347,7 +362,7 @@ test('M9: "Add to a new graphing window" without a DBC opens Add New Graph with 
   expect(d.txtDataLen).toBe('8');
   await shot(page, 'm9-prefilled');
   expect((await hook(page, 'modal')).class).toBe('NewGraphDialog');
-  await page.keyboard.press('Escape');   // Cancel
+  await clickIn(page, 'button', /^Cancel$/);
   await page.waitForFunction(() => !window.webSavvyCAN.graphDialog().open, null, { timeout: 5000 });
   await page.waitForTimeout(300);
   expect((await hook(page, 'tabs')).tabs.length, 'no empty Graph tab left').toBe(before);
@@ -356,6 +371,7 @@ test('M9: "Add to a new graphing window" without a DBC opens Add New Graph with 
   await page.waitForTimeout(400);
   await app.click('menuitem', 'Add to a new graphing window');
   await page.waitForFunction(() => window.webSavvyCAN.graphDialog().open, null, { timeout: 10000 });
+  await clickIn(page, 'textbox');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => !window.webSavvyCAN.graphDialog().open, null, { timeout: 5000 });
   const g = await hook(page, 'graphState');

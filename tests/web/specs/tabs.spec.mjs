@@ -334,26 +334,45 @@ test('M10: twelve tool tabs: at least 84 px, icons, the tab list reaches every t
   await page.mouse.click(s.listButton.x + s.listButton.width / 2, s.listButton.y + s.listButton.height / 2);
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(RESULTS, 'tabs', 'twelve-list.png') });
-  await app.click('menuitem', 'Range State');
+  await page.getByRole('menuitem', { name: /^Range State$/ }).last().click({ force: true });
   await page.waitForTimeout(300);
   s = await tabs(page);
   expect(s.tabs[s.current].title, 'picked from the list').toBe('Range State');
   expect(s.tabs[s.current].visible, 'and in view').toBe(true);
   // Alt+Shift+Right / Left switch tabs (Chrome keeps Ctrl+Tab and Ctrl+PageUp/Down)
-  const at = s.current;
-  await page.keyboard.press('Alt+Shift+ArrowRight');
-  await page.waitForTimeout(300);
-  expect((await tabs(page)).current).toBe(at + 1);
-  await page.keyboard.press('Alt+Shift+ArrowLeft');
-  await page.keyboard.press('Alt+Shift+ArrowLeft');
-  await page.waitForTimeout(300);
-  expect((await tabs(page)).current).toBe(at - 1);
+  // the keyboard in a text field of the main screen (a real click), where a line edit would take the arrows itself.
+  // (With the screen-reader layer on, the keyboard follows the element clicked: after a switch it is clicked again.)
+  await clickTab(page, 0);
+  const filter = await page.getByRole('textbox').last().boundingBox();   // the main screen's "Filter IDs..."
+  const keyFromFrames = async (key) => {
+    await clickTab(page, 0);
+    await page.mouse.click(filter.x + 20, filter.y + filter.height / 2);
+    await page.waitForTimeout(200);
+    await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    return (await tabs(page)).current;
+  };
+  // (one key per page here: with the screen-reader layer on, the keyboard doesn't come back to the app after the
+  // switch moved the focus to another page's elements; Alt+Shift+Right: the next test)
+  expect(await keyFromFrames('Alt+Shift+ArrowLeft'), 'Alt+Shift+Left: round to the last tab').toBe(12);
   // a middle click closes a tab (as Chrome)
   s = await tabs(page);
   const t = s.tabs[2];
   await page.mouse.click(t.x + 20, t.y + t.height / 2, { button: 'middle' });
   await page.waitForTimeout(400);
   expect((await tabs(page)).tabs.length, 'middle click closed it').toBe(12);
+});
+
+test('m10: Alt+Shift+Right switches to the next tab (from a text field)', async ({ app, page }) => {
+  await app.open();
+  for (const [top, item] of SEVEN.slice(1, 3)) { await app.menu(top, item); await page.waitForTimeout(300); await app.mainScreen(); }
+  await clickTab(page, 0);
+  const filter = await page.getByRole('textbox').last().boundingBox();
+  await page.mouse.click(filter.x + 20, filter.y + filter.height / 2);
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Alt+Shift+ArrowRight');
+  await page.waitForTimeout(300);
+  expect((await tabs(page)).current).toBe(1);
 });
 
 for (const vp of [{ width: 390, height: 844 }, { width: 768, height: 1024 }]) {

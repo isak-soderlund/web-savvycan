@@ -221,6 +221,7 @@ void NewGraphDialog::showEvent(QShowEvent* event)
 #ifdef Q_OS_WASM
     fitGridToPage();
     adjustSize();   // as small as its content: the page's cap (windowtabs) and the scroll area do the rest
+    ui->txtName->setFocus(Qt::OtherFocusReason);   // typing goes to Name (not to a button: Space would press it)
 #endif
     qDebug() << "S" << ui->gridData->geometry();
 }

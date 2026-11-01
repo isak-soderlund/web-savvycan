@@ -1670,7 +1670,9 @@ void MainWindow::tickGUIUpdate()
 
         ui->lbNumFrames->setText(QString::number(model->rowCount()));
         // web-savvycan (m1): the status bar's file text follows a live capture ("Live capture", not "No packets loaded")
-        if (!liveFramesShown && loadedFileName.isEmpty() && model->rowCount() > 0) { liveFramesShown = true; updateFileStatus(); }
+#ifdef Q_OS_WASM
+        updateFileStatus();   // cheap: the label is only set when its text changes
+#endif
         if (rxFrames > 0 && /*allowCapture && */ ui->cbAutoScroll->isChecked())
                 ui->canFramesView->scrollToBottom();
         ui->lbFPS->setText(QString::number(framesPerSec));
@@ -2574,7 +2576,8 @@ void MainWindow::updateFileStatus()
         else
         {
 #ifdef Q_OS_WASM
-            output = liveFramesShown ? tr("Live capture") : tr("No file loaded");
+            // frames without a loaded file came from the device
+            output = CANConManager::getInstance()->getConnections().isEmpty() && !liveFramesShown ? tr("No file loaded") : tr("Live capture");
 #else
             output = tr("No file loaded");
 #endif
@@ -2583,14 +2586,13 @@ void MainWindow::updateFileStatus()
         if (bDirty)
         {
 #ifdef Q_OS_WASM
-            // web-savvycan (m1): SavvyCAN's "(X)" said nothing to a user
-            if (loadedFileName.length() > 2) output += tr(" (changed, not saved)");
+            // web-savvycan (m1): no "(X)": it said nothing to a user (and showed right after a load)
 #else
             output += " (X)";
 #endif
         }
     }
-    lbStatusFilename.setText(output);
+    if (lbStatusFilename.text() != output) lbStatusFilename.setText(output);
 }
 
 CommFrameModel* MainWindow::getCommFrameModel()
