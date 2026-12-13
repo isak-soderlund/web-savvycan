@@ -28,6 +28,7 @@ public:
     uint64_t getTimeBasis();
     uint64_t getElapsedUs(); // µs elapsed since last resetTimeBasis() — same reference as Tx timestamps
     void resetTimeBasis();
+    void noteTimeDiscontinuity();
 
     int getNumBuses();
 
@@ -92,6 +93,9 @@ private:
     QTimer                 mAutoReconnectTimer;   // separate 5-second main-thread timer
     QElapsedTimer          mElapsedTimer;
     uint64_t               mTimestampBasis;
+    bool                   mAwaitFirstFrame = true;  // the next frame received sets mFirstFrameUs
+    qint64                 mFirstFrameUs = 0;         // subtracted from every received frame's time
+    qint64                 mLastShownUs = 0;          // the latest time given to a frame
     uint32_t               mNumActiveBuses;
     bool                   useSystemTime;
     QVector<CommFrame>      buslessFrames;

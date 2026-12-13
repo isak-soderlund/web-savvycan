@@ -1214,7 +1214,9 @@ void GVRetSerial::rebuildLocalTimeBasis()
     if (!haveTimeSync) return; //no time sync answer (yet): frames keep the device's own times
     //web-savvycan: all in 64 bits (it was int32: a device time past 2^31 µs at the sync gave times 2^32 µs off)
     const qint64 systemDelta = qint64(timeAtGVRETSync - lastSystemTimeBasis);
+    const qint64 before = timeBasis;
     timeBasis = systemDelta - syncDeviceUs;
+    if (timeBasis != before) CANConManager::getInstance()->noteTimeDiscontinuity();
 }
 
 /*

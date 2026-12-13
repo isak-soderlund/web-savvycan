@@ -47,11 +47,22 @@ void CANConManager::resetTimeBasis()
 {
     mTimestampBasis = QDateTime::currentMSecsSinceEpoch() * 1000;
     mElapsedTimer.restart();
+    // web-savvycan (owner 2026-12-13): the next frame received is time 0 (refreshConnection)
+    mAwaitFirstFrame = true;
+    mFirstFrameUs = 0;
+    mLastShownUs = 0;
     // Flush any frames already queued by connections — they carry timestamps
     // computed against the old mElapsedTimer and would appear with incorrect
     // (large) values after the reset if not discarded now.
     foreach (CANConnection* conn_p, mConns)
         conn_p->getQueue().flush();
+}
+
+// A connection's own time base moved (GVRET: its time sync answer came after frames were already shown with the
+// device's times): the next frame continues from the last time shown instead of jumping.
+void CANConManager::noteTimeDiscontinuity()
+{
+    mAwaitFirstFrame = true;
 }
 
 CANConManager::~CANConManager()
@@ -70,8 +81,6 @@ void CANConManager::stopAllConnections()
 
 void CANConManager::add(CANConnection* pConn_p)
 {
-    // web-savvycan (owner 2026-12-13): times count from the first connection, not from when the app was opened
-    if (mConns.isEmpty()) resetTimeBasis();
     mConns.append(pConn_p);
     mConnFrameCount[pConn_p] = 0;
     mConnHadFrames[pConn_p]  = false;
@@ -247,6 +256,29 @@ void CANConManager::refreshConnection(CANConnection* pConn_p)
         //qDebug() << "Rx of frame from bus: " << frame_p->bus;
         frames.append(*frame_p);
         pConn_p->getQueue().dequeue();
+    }
+
+    // web-savvycan (owner 2026-12-13): times count from the first frame received (after the app opened, Clear Frames
+    // or any other reset of the time basis), not from when the app was opened. Not with system-clock times.
+    if (frames.size() && !useSystemTime && !QSettings().value("Main/TimeClock", false).toBool())
+    {
+        auto us = [](const CommFrame &f) { return f.timeStamp().seconds() * 1000000 + f.timeStamp().microSeconds(); };
+        if (mAwaitFirstFrame)
+        {
+            // the first frame, or the first one after a connection's time base moved (noteTimeDiscontinuity): it
+            // continues from the last time shown (0 at the start)
+            qint64 first = us(frames.first());
+            for (const CommFrame &f : frames) first = qMin(first, us(f));
+            mFirstFrameUs = first - mLastShownUs;
+            mAwaitFirstFrame = false;
+        }
+        for (CommFrame &f : frames)
+        {
+            qint64 shown = us(f) - mFirstFrameUs;
+            if (shown < 0) { mFirstFrameUs = us(f) - mLastShownUs; shown = mLastShownUs; } //a base that moved back: never negative
+            if (shown > mLastShownUs) mLastShownUs = shown;
+            f.setTimeStamp(CommFrame::TimeStamp(0, shown));
+        }
     }
 
     if(frames.size()) {
