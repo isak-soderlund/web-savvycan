@@ -134,9 +134,9 @@ test('M4: a graph made before its ID is on the bus shows the data, not an 8 µs 
   await page.waitForTimeout(4500);
   const g = await hook(page, 'graphState');
   const span = g.series[0].lastKey - g.series[0].firstKey;
-  expect(span, 'the data spans seconds').toBeGreaterThan(2e6);
-  expect(g.xUpper - g.xLower, 'the view: at least a second of the data while following').toBeGreaterThanOrEqual(1e6 - 1);
-  expect(g.xUpper, 'following the newest point').toBeCloseTo(g.series[0].lastKey, 0);
+  expect(span, 'the data spans seconds').toBeGreaterThan(2);
+  expect(g.xUpper - g.xLower, 'the view: at least a second of the data while following').toBeGreaterThanOrEqual(1 - 1e-6);
+  expect(g.xUpper, 'following the newest point').toBeCloseTo(g.series[0].lastKey, 6);
   await shot(page, 'm4-graph-before-traffic');
   // the graph window has no menu bar in the browser (owner 2026-11-01): Reset View from the plot's right-click menu
   await page.mouse.click(640, 420, { button: 'right' });

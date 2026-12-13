@@ -76,14 +76,15 @@ test('a 1-hour log of 600 000 frames (30 IDs, 29-bit, CAN FD 64 bytes) opens wit
     expect(s.hiddenFrames, 'no ID left out').toBe(0);
     expect(s.plotted, 'every frame in the colour map').toBe(N);
     expect(s.ids.map(({ id, ext, frames }) => ({ id, ext, frames })), 'every ID, its frames').toEqual([...expected.values()].sort(byKey));
-    // When: the whole hour on the time axis (µs, the app's default time style), to within one column at each end.
+    // When: the whole hour on the time axis (seconds, the app's default time style; the hook's other times in µs), to within one column at each end.
     const tLast = T0 + SPAN;
     expect(s.firstUs).toBe(T0);
     expect(s.lastUs).toBe(tLast);
-    expect(s.xLower, 'x axis from the first frame').toBeLessThanOrEqual(T0);
-    expect(s.xLower).toBeGreaterThan(T0 - s.binUs - 1);
-    expect(s.xUpper, 'x axis to the last frame').toBeGreaterThanOrEqual(tLast);
-    expect(s.xUpper).toBeLessThan(tLast + s.binUs + 1);
+    const xLower = Math.round(s.xLower * 1e6), xUpper = Math.round(s.xUpper * 1e6);
+    expect(xLower, 'x axis from the first frame').toBeLessThanOrEqual(T0);
+    expect(xLower).toBeGreaterThan(T0 - s.binUs - 1);
+    expect(xUpper, 'x axis to the last frame').toBeGreaterThanOrEqual(tLast);
+    expect(xUpper).toBeLessThan(tLast + s.binUs + 1);
     const late = s.ids.find((r) => r.id === 0x7e8);
     expect(late.fromUs, '0x7E8 only from the second half hour').toBeGreaterThanOrEqual(T0 + SPAN / 2 - s.binUs);
     for (const r of s.ids.filter((x) => x.id !== 0x7e8)) {
@@ -134,9 +135,10 @@ test('live: the map grows with the bus, follows its end, counts every frame once
     expect(b.lastUs - a.lastUs, 'newer frames (µs)').toBeGreaterThan(1e6);
     expect(b.frames, 'every frame of the bus counted once').toBe(stA.framesReceived);
     expect(b.ids.map((r) => r.id), 'every Leaf ID').toEqual([...LEAF].sort((x, y) => x - y));
-    expect(b.xUpper, 'the view follows the newest frame').toBeGreaterThanOrEqual(b.lastUs);
-    expect(b.xUpper - b.lastUs).toBeLessThanOrEqual(b.binUs);
-    expect(b.xLower).toBeLessThanOrEqual(b.firstUs);
+    const bLower = Math.round(b.xLower * 1e6), bUpper = Math.round(b.xUpper * 1e6);
+    expect(bUpper, 'the view follows the newest frame').toBeGreaterThanOrEqual(b.lastUs);
+    expect(bUpper - b.lastUs).toBeLessThanOrEqual(b.binUs);
+    expect(bLower).toBeLessThanOrEqual(b.firstUs);
     await page.screenshot({ path: join(RESULTS, 'temporal-live-light.png') });
     await app.setTheme('dark');
     await page.waitForTimeout(1000);
@@ -162,7 +164,7 @@ test('live: the map grows with the bus, follows its end, counts every frame once
     // Memory: the same IDs, so the counts didn't grow; the whole structure stays under 64 KB per ID.
     expect(d.memoryBytes, `${c.memoryBytes} -> ${d.memoryBytes} bytes`).toBeLessThan(d.ids.length * 65536);
     expect(d.memoryBytes).toBeLessThanOrEqual(c.memoryBytes * 2);
-    expect(d.xUpper).toBeGreaterThanOrEqual(d.lastUs);
+    expect(Math.round(d.xUpper * 1e6)).toBeGreaterThanOrEqual(d.lastUs);
     await app.setTheme('light');
     const result = { leafFrames: b.frames, framesReceived: st.framesReceived, framesEvicted: st.framesEvicted,
       framesDropped: st.framesDropped, ids: d.ids.length, binUs: d.binUs, columns: d.columns,

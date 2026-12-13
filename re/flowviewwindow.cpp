@@ -261,7 +261,7 @@ void FlowViewWindow::readSettings()
     else
         ui->listFrameID->setMaximumWidth(120);    
 
-    secondsMode = settings.value("Main/TimeSeconds", false).toBool();
+    secondsMode = settings.value("Main/TimeSeconds", !settings.contains("Main/TimeSeconds")).toBool();
     openGLMode = settings.value("Main/UseOpenGL", false).toBool();
     useHexTicker = settings.value("FlowView/GraphHex", false).toBool();
 }

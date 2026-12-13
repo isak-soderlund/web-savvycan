@@ -77,11 +77,12 @@ test('flow view: an ID\'s frames one by one (= the trace), playback, timeline, s
   s = await fv(page);
   expect([s.position, s.curr], 'the timeline').toEqual([100, tr[100].data]);
   // Graphs: the current frame +- the chart range (50) on the x axis (Graph by timestamp, on by default: the frames'
-  // times in µs; off: frame numbers), the stored points around it.
-  expect([s.plot.xLower, s.plot.xUpper]).toEqual(s.cbTimeGraph ? [tr[50].time, tr[150].time] : [50, 150]);
+  // times in seconds; off: frame numbers), the stored points around it.
+  const byTime = [tr[50].time / 1e6, tr[150].time / 1e6]; // the plot's x in seconds (the default time style), the trace hook's times in µs
+  expect([s.plot.xLower, s.plot.xUpper]).toEqual(s.cbTimeGraph ? byTime : [50, 150]);
   await act(page, 'byTime', !s.cbTimeGraph);
   const s2 = await fv(page);
-  expect([s2.plot.xLower, s2.plot.xUpper], 'the other x axis').toEqual(s2.cbTimeGraph ? [tr[50].time, tr[150].time] : [50, 150]);
+  expect([s2.plot.xLower, s2.plot.xUpper], 'the other x axis').toEqual(s2.cbTimeGraph ? byTime : [50, 150]);
   await act(page, 'byTime', s.cbTimeGraph);
   expect(s.graphFrom).toBeLessThanOrEqual(50);
   expect(s.graphTo).toBeGreaterThanOrEqual(150);
