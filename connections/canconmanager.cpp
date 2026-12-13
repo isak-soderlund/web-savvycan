@@ -70,6 +70,8 @@ void CANConManager::stopAllConnections()
 
 void CANConManager::add(CANConnection* pConn_p)
 {
+    // web-savvycan (owner 2026-12-13): times count from the first connection, not from when the app was opened
+    if (mConns.isEmpty()) resetTimeBasis();
     mConns.append(pConn_p);
     mConnFrameCount[pConn_p] = 0;
     mConnHadFrames[pConn_p]  = false;
@@ -83,6 +85,15 @@ void CANConManager::remove(CANConnection* pConn_p)
     mConns.removeOne(pConn_p);
     mConnFrameCount.remove(pConn_p);
     mConnHadFrames.remove(pConn_p);
+    // web-savvycan (owner 2026-12-13): the status bar kept "Connected to 1 bus" after Disconnect, as nothing
+    // refreshes the count once the last connection is gone.
+    unsigned int buses = 0;
+    foreach (CANConnection *conn_p, mConns)
+    {
+        if (conn_p->getStatus() == CANCon::CONNECTED) buses += conn_p->getNumBuses();
+    }
+    mNumActiveBuses = buses;
+    emit connectionStatusUpdated(buses);
 }
 
 void CANConManager::replace(int idx, CANConnection* pConn_p)

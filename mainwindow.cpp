@@ -814,8 +814,9 @@ void MainWindow::readUpdateableSettings()
     model->setHexAndDecMode(useHexAndDec);
 
     bool tempBool;
+    // web-savvycan (owner 2026-12-13): seconds unless another style was chosen in Preferences
     TimeStyle ts = TS_MICROS;
-    tempBool = settings.value("Main/TimeSeconds", false).toBool();
+    tempBool = settings.value("Main/TimeSeconds", !settings.contains("Main/TimeSeconds")).toBool();
     if (tempBool) ts = TS_SECONDS;
     tempBool = settings.value("Main/TimeClock", false).toBool();
     if (tempBool) ts = TS_CLOCK;
