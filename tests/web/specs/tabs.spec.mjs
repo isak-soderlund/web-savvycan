@@ -168,10 +168,10 @@ test('a live graph keeps taking frames while its tab is in the background', asyn
   const later = await page.evaluate(() => window.webSavvyCAN.graphState());
   expect(later.open, 'the graph is open (its tab in the background)').toBe(true);
   expect(later.points, `points grow in the background (${first.points} -> ${later.points})`).toBeGreaterThan(first.points + 200);
-  expect(later.lastKey - first.lastKey, 'newer data (µs)').toBeGreaterThan(2e6);
+  expect(later.lastKey - first.lastKey, 'newer data (s)').toBeGreaterThan(2);
   await clickTab(page, 1);
   const shown = await page.evaluate(() => window.webSavvyCAN.graphState());
-  expect(Math.abs(shown.xUpper - shown.lastKey), 'it follows the end when shown again').toBeLessThan(1e6);
+  expect(Math.abs(shown.xUpper - shown.lastKey), 'it follows the end when shown again').toBeLessThan(1);
 });
 
 test('the connection window is a tab: clicks elsewhere keep it, its menu brings it back, connect specs close it', async ({ app, page }) => {

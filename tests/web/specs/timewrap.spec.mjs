@@ -56,8 +56,8 @@ test.describe('the 32-bit GVRET time wraps', () => {
     // The graph: its newest point is past the wrap, not stuck at the last time before it.
     const graphAfter = await page.evaluate(() => window.webSavvyCAN.graphState());
     expect(graphAfter.points).toBeGreaterThan(graphBefore.points + 300);
-    expect(graphAfter.lastKey - graphBefore.lastKey, 'graph keeps going past the wrap (µs)').toBeGreaterThan(5e6);
-    expect(Math.abs(graphAfter.xUpper - graphAfter.lastKey), 'and follows its end').toBeLessThan(1000);
+    expect(graphAfter.lastKey - graphBefore.lastKey, 'graph keeps going past the wrap (s)').toBeGreaterThan(5);
+    expect(Math.abs(graphAfter.xUpper - graphAfter.lastKey), 'and follows its end').toBeLessThan(0.001);
 
     // The continuous log: every frame, times increasing and as in the trace.
     const dl = await app.stopLog();

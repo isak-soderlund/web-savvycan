@@ -45,7 +45,7 @@ test.describe('rig: graphs and RE tools on a live bus', () => {
     expect(b.series[0].samples, 'every 0x1DA frame graphed').toBe(of1DA.length);
     expect(b.series[0].lastValue, 'the last value: byte 0 of the last 0x1DA').toBe(of1DA[of1DA.length - 1].data[0]);
     expect(b.points).toBeGreaterThan(a.points);
-    expect(Math.abs(b.xUpper - b.lastKey), 'follows the end').toBeLessThan(1000);
+    expect(Math.abs(b.xUpper - b.lastKey), 'follows the end').toBeLessThan(0.001);
     await page.screenshot({ path: join(RESULTS, 'rig-graph-live.png') });
   });
 

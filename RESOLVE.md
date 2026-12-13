@@ -81,7 +81,7 @@ Switched on so far (`enabledfeatures.h`): **Graphs** and, brought forward from s
 | RE Tools > New Graphing Window | SavvyCAN's graphing window. In the browser a tab of the main window ("Tabs instead of windows", 2026-10-30; before: a framed dialog) |
 | Live graphs | A graph of a frame ID grows as frames arrive and **follows the newest data** by default (View > Follow End of Graph in the graph window, as SavvyCAN has it, now on from the start). While following, the value axis grows to take in new values (never shrinks) |
 | A log file from the computer | File > Load Log File opens the browser's own file picker (Chrome: `showOpenFilePicker`); the file type is detected from the contents (SavvyCAN's autodetect: GVRET CSV, candump, PCAN, Vector ASC/BLF, ...). SavvyCAN's own GVRET CSV is parsed straight from the bytes the browser hands over (the leaner loader, below); other formats go to the in-memory file system for SavvyCAN's loaders and are deleted after. **GVRET CSV up to 1000 MB** (~14 M frames: 27-36 s, 0.8 GB of the page's memory after, 2.1 GB at the peak); **other formats up to 200 MB** (SavvyCAN's loaders: a 1 M-frame candump log, 46 MB, 18 s and 254 MB at the peak) |
-| Time axis | In the app's time style (File > Preferences: microseconds by default, or seconds, or clock) |
+| Time axis | In the app's time style (File > Preferences: seconds by default since 2026-12-13, or microseconds, milliseconds, clock) |
 | **Bounded graph storage** (G6) | A graph's points live once, in the plot's own container (no `GraphParams` x/y copy, no copy of the matching frames). **Cap: 400 000 points a graph, 6.4 MB** (16 bytes a point; the container is allocated once at 412 500 points, 6.6 MB, so it never grows after the first fold). The newest **200 000 samples are kept exactly** (a 100 Hz signal: 33 min; rc1's full 8 000 frames/s on one ID: 25 s); older ones are folded, 50 000 at a time, into a **min/max envelope** of at most 150 000 points: two per bucket, at the bucket's first and last time, carrying its smallest and largest value in the order they came, so the buckets tile the time axis and the session's first and last time and every extreme stay. When the envelope is full, neighbouring buckets merge (buckets of 4, 8, 16, ... samples). A 10-hour session of a 100 Hz signal: buckets of 64 samples (0.64 s), finer than a pixel when the whole session is on screen. Live updates stay O(new points): a fold copies at most the cap once per 50 000 new samples. `re/graphingwindow.cpp` `boundGraph()` |
 | Min/max envelope on screen (G8) | QCustomPlot's adaptive sampling (on, as QCustomPlot's default; now set explicitly) draws each pixel column's min and max once a graph has 2 or more points per pixel (`QCPGraph::getOptimizedLineData`); with the stored envelope that picture is exact for the whole session. Zoomed into a folded part you see its envelope (extremes at most one bucket off in time), not the samples; Save Spreadsheet writes what is stored (envelope rows there) |
 | Other graph fixes | Value-table brackets bounded to the newest 500 a graph (G5); Follow End of Graph follows the newest point of any graph, not the last graph's (G9); frames not yet announced to the windows are left to the next tick (a graph made on a live bus had its newest frames twice, and every open graph took a loaded file twice); remote/error frames not graphed live (as from the trace); a window made before its frames came scales to them; Reset View from the plot's data; the graph window's menu bar shows its menus in the browser (at its 20 px everything went into "»") |
@@ -480,6 +480,20 @@ Not done (risky or not cheap, left for later): m2 (Expand All Rows freezing on b
 one-off change longer), m7 (File Comparison marking differing shared IDs), m8 (restoring open tools after a reload), m9
 (Signal Viewer's first entry), m11 (Range State's defaults message), the FD "+48 B" badge overprint, time axis units,
 serif dialog titles, the cookie banner (website), "dongle" wording in Preferences, Alt+F.
+
+## Seconds, time from the first frame, Disconnect (owner 2026-12-13)
+
+- **Seconds by default:** the time style is seconds unless another one was chosen in File > Preferences (the default
+  of `Main/TimeSeconds`: main window, Preferences, Flow View).
+- **Time starts at 0 on the first frame received**, also after Clear Frames or any other reset of the time basis; not
+  with system-clock times (`CANConManager::refreshConnection`). A GVRET time sync answer that comes after frames were
+  shown continues from the last time shown (`noteTimeDiscontinuity`). Loaded log files keep their own times (not
+  decided by the owner).
+- **Status bar after Disconnect:** "Not connected ..." (it kept "Connected to 1 bus"): `CANConManager::remove`.
+- **Tests:** `tests/web/specs/timezero.spec.mjs` (fake rc1: first frame at 0 with traffic before the time sync, spaced
+  as the device stamped, Clear Frames back to 0, Disconnect's status text and the port closed); the graph, temporal,
+  flow view, tabs, timewrap and usability specs expect the x axes in seconds. Not yet run on the real rc1 (it was in a
+  soak on 2026-12-13): `run.sh --rig`, sent frames on the same time line, two connections at once (one shared offset).
 
 ## Stages switched on: `enabledfeatures.h`
 

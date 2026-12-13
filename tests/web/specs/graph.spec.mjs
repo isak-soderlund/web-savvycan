@@ -57,10 +57,10 @@ test('a live graph grows with the bus and follows its end', async ({ app, page }
   await page.waitForTimeout(3000);
   const later = await state(page);
   expect(later.points, `points grow while the bus runs (${first.points} -> ${later.points})`).toBeGreaterThan(first.points + 200);
-  // x is time in the app's time style (microseconds by default): 3 s of bus later, the newest point is >= 2 s newer.
-  expect(later.lastKey - first.lastKey, 'newer data (µs)').toBeGreaterThan(2e6);
+  // x is time in the app's time style (seconds by default): 3 s of bus later, the newest point is >= 2 s newer.
+  expect(later.lastKey - first.lastKey, 'newer data (s)').toBeGreaterThan(2);
   // Follow End of Graph: the visible range ends at the newest point and moves with it.
-  expect(Math.abs(later.xUpper - later.lastKey), `x range ends at the newest point (${later.xUpper} vs ${later.lastKey})`).toBeLessThan(1000);
+  expect(Math.abs(later.xUpper - later.lastKey), `x range ends at the newest point (${later.xUpper} vs ${later.lastKey})`).toBeLessThan(0.001);
   expect(later.xUpper, 'the x range moved').toBeGreaterThan(first.xUpper);
   // Byte 0 counts 0..255: the value axis has grown to take it in.
   expect(later.yUpper, `value axis up to ${later.yUpper}`).toBeGreaterThanOrEqual(255);
@@ -119,7 +119,7 @@ test('a live graph far past its cap stays bounded, spans the whole session, and 
   expect(a.firstValue, 'first value kept').toBe(seq0.firstValue);
   expect(a.minValue, 'smallest value kept').toBe(seq0.firstValue);
   expect(a.maxValue, 'largest value kept').toBe(a.lastValue);
-  expect((a.lastKey - a.firstKey) / 1e6, 'time span = samples at 8 000/s').toBeCloseTo(span / 8000, 0);
+  expect(a.lastKey - a.firstKey, 'time span = samples at 8 000/s').toBeCloseTo(span / 8000, 0);
   expect([b.minValue, b.maxValue], 'byte 0: 0..255 still all there').toEqual([0, 255]);
   expect(b.firstKey, 'byte 0: first time kept').toBe(byte0.firstKey);
   // The heap: level from the first fold on (the graphs' containers are allocated once, at their cap). Without the
@@ -150,8 +150,8 @@ test('a live graph far past its cap stays bounded, spans the whole session, and 
     await page.screenshot({ path: join(RESULTS, `graph-bounded-${name}.png`) });
   };
   await view(a.firstKey, a.lastKey, 'session');
-  await view(a.firstKey, a.firstKey + 100000, 'oldest');
-  await view(a.lastKey - 100000, a.lastKey, 'newest');
+  await view(a.firstKey, a.firstKey + 0.1, 'oldest');
+  await view(a.lastKey - 0.1, a.lastKey, 'newest');
 });
 
 test('a big log file graphs within the cap and spans the whole file', async ({ app, page }) => {
@@ -175,7 +175,7 @@ test('a big log file graphs within the cap and spans the whole file', async ({ a
   saveResult('graph-bigfile', { frames, loaded, before: { heapUsed: before.heapUsed, heapSize: before.heapSize }, after: g });
   expect(s.samples, 'every frame of the file taken in').toBe(frames);
   expect(s.stored, `stored points (${s.stored}) within the cap ${g.cap}`).toBeLessThanOrEqual(g.cap);
-  expect([s.firstKey, s.lastKey], 'from the first to the last time of the file').toEqual([1e6, 1e6 + (frames - 1) * 1000]);
+  expect([s.firstKey, s.lastKey], 'from the first to the last time of the file').toEqual([1, (1e6 + (frames - 1) * 1000) / 1e6]);
   expect([s.firstValue, s.minValue, s.maxValue, s.lastValue], 'first, smallest, largest, last value').toEqual([0, 0, frames - 1, frames - 1]);
   const added = g.heapUsed - before.heapUsed;
   test.info().annotations.push({ type: 'result', description: `${frames} frames loaded in ${loaded.toFixed(0)} s; graph: ` +
