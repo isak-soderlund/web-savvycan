@@ -73,8 +73,8 @@ test('a log file from the computer loads (File > Load Log File) and graphs', asy
   expect(await page.evaluate(() => window.webSavvyCAN.addGraph(0x1da, 0, 8, true)), 'graph created').toBe(true);
   await expect.poll(() => page.evaluate(() => window.webSavvyCAN.graphState().points), { message: 'every frame plotted' }).toBe(frames);
   const g = await page.evaluate(() => window.webSavvyCAN.graphState());
-  // x is time in the app's time style (File > Preferences; microseconds unless set to seconds or clock).
-  expect(g.lastKey, 'the last point at the file\'s last time stamp (µs)').toBe(19990000);
+  // x is time in the app's time style (File > Preferences; seconds unless another style was chosen there).
+  expect(g.lastKey, 'the last point at the file\'s last time stamp (s)').toBeCloseTo(19.99, 6);
   await page.waitForTimeout(1000);
   await page.screenshot({ path: join(RESULTS, 'smoke-graph.png') });
   expect(consoleErrors, 'console errors').toEqual([]);
